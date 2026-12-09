@@ -66,7 +66,7 @@
        soil        primary text → mist                        (use text)
        soil-soft   muted text → fern                          (use text-muted)
        line        hairlines → moss-line                      (use border)
-       carrot      CTA → marigold (text forced dark, below)   (use primary/accent)
+       carrot      CTA → marigold                         (use primary/accent)
        carrot-deep CTA hover / warning text → light marigold  (use accent)
      `leaf` keeps its name and is a first-class token above. */
   --color-garden: #c6eba0;
@@ -140,14 +140,6 @@
   outline: 2px solid var(--color-glow);
   outline-offset: 2px;
   box-shadow: 0 0 14px -2px rgb(163 232 106 / 0.55);
-}
-
-/* LEGACY SHIM (delete once results/plant/garden are restyled): old CTAs pair
-   `bg-carrot` with `text-soil`, and soil is now light text. Force dark text
-   on the marigold fill so they stay readable. */
-.bg-carrot,
-.bg-carrot-deep {
-  color: var(--color-night);
 }
 
 /* ==========================================================================
