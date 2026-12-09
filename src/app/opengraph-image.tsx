@@ -2,7 +2,7 @@ import { ImageResponse } from "next/og";
 import { SITE_NAME } from "@/lib/site";
 
 /**
- * Site-wide Open Graph card, generated at build time in the app's own palette
+ * Site-wide Open Graph card, generated at build time in the app's "Deep Greenhouse" palette
  * (see globals.css @theme). Twitter cards fall back to this image too.
  */
 
@@ -21,8 +21,9 @@ export default function OpenGraphImage() {
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          background: "#f7f4ec",
-          border: "24px solid #2f6b3d",
+          background:
+            "radial-gradient(ellipse at 50% 38%, #24502c 0%, #11211a 42%, #070d09 80%)",
+          borderBottom: "6px solid #a3e86a",
         }}
       >
         <div style={{ display: "flex", fontSize: 120 }}>🌱</div>
@@ -32,7 +33,7 @@ export default function OpenGraphImage() {
             marginTop: 24,
             fontSize: 88,
             fontWeight: 700,
-            color: "#2f6b3d",
+            color: "#d2f5a8",
           }}
         >
           {SITE_NAME}
@@ -42,7 +43,7 @@ export default function OpenGraphImage() {
             display: "flex",
             marginTop: 16,
             fontSize: 36,
-            color: "#5a5147",
+            color: "#a9c0a6",
           }}
         >
           ZIP code → USDA zone → what you can grow
