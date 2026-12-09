@@ -6,8 +6,15 @@
  *   Keep apart      (foe pairs + whether layout split them) → foe / coleus
  *   Space           (% used, how many fit, what overflows)  → space / marigold
  *
- * Pure presentation over the layout result; no state.
+ * Below the `sm` breakpoint the three boxes collapse into one row of stat
+ * chips plus a "Details" toggle, so phones reach "In your bed" sooner. A
+ * problem (clash still too close, plants that won't fit) stays visible in
+ * the chips. From `sm` up, and in print, the full boxes always show.
+ *
+ * Pure presentation over the layout result; the only state is that toggle.
  */
+
+import { useState } from "react";
 
 import { getPlantById } from "@/data/plants";
 import { pairNote } from "@/lib/companions";
@@ -83,17 +90,68 @@ export default function BedHealth({
     if (!p.fits) overflowById.set(p.plantId, (overflowById.get(p.plantId) ?? 0) + 1);
   }
   const close = foes.filter((f) => !isSeparated(f.gapIn)).length;
+  // Phones only: whether the full boxes are revealed under the chip row.
+  const [open, setOpen] = useState(false);
+  const chip = "gg-chip px-2 py-0.5 text-xs";
 
   return (
     <section
       aria-labelledby="bed-health-heading"
-      className="gg-card gg-bed-health p-5"
+      className="gg-card gg-bed-health px-4 py-3 sm:p-5"
     >
-      <h2 id="bed-health-heading" className="text-xl">
-        Bed health
-      </h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="bed-health-heading" className="text-base sm:text-xl">
+          Bed health
+        </h2>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="bed-health-details"
+          onClick={() => setOpen((v) => !v)}
+          className="gg-chip cursor-pointer text-xs transition-colors hover:border-leaf/50 hover:text-text sm:hidden print:hidden"
+        >
+          {open ? "Hide details" : "Details"}
+          <span aria-hidden="true">{open ? "▴" : "▾"}</span>
+        </button>
+      </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      {/* Phone summary: one tight row of chips (the boxes below hold the detail). */}
+      <ul className="mt-2 flex flex-wrap gap-1.5 sm:hidden print:hidden">
+        <li className={`${chip} border-friend/30 text-friend`}>
+          <span aria-hidden="true">♥</span>
+          <span>
+            <span className="tabular-nums">{friendPairs.length}</span> good{" "}
+            {friendPairs.length === 1 ? "pair" : "pairs"}
+          </span>
+        </li>
+        <li
+          className={`${chip} ${
+            close > 0 ? "border-foe/60 bg-foe/[0.12] font-semibold text-coleus-soft" : ""
+          }`}
+        >
+          <span aria-hidden="true">✕</span>
+          <span>
+            <span className="tabular-nums">{foes.length}</span>{" "}
+            {foes.length === 1 ? "clash" : "clashes"}
+            {close > 0 ? ` · ${close} too close` : foes.length > 0 ? " · split" : ""}
+          </span>
+        </li>
+        <li
+          className={`${chip} ${
+            layout.overflow > 0 ? "border-space/55 bg-space/[0.08] font-semibold text-space" : ""
+          }`}
+        >
+          <span>
+            <span className="tabular-nums">{pct}%</span> space
+            {layout.overflow > 0 ? ` · ${layout.overflow} won't fit` : ""}
+          </span>
+        </li>
+      </ul>
+
+      <div
+        id="bed-health-details"
+        className={`mt-3 gap-3 sm:mt-4 sm:grid sm:grid-cols-2 print:grid ${open ? "grid" : "hidden"}`}
+      >
         {/* ---- Good neighbors ---- */}
         <div className="rounded-xl border border-friend/30 bg-friend/[0.06] p-4">
           <h3 className="flex items-center gap-2 font-body text-sm font-semibold text-friend">
