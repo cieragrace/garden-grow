@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Garden Grow Build Report — December 8–9, 2026</title>
+<style>
+  :root {
+    --ink: #14231b;
+    --navy: #0f1f17;
+    --gold: #a3e86a;
+    --paper: #ffffff;
+    --soft: #e9f1e4;
+    --line: #d5e2cf;
+    --muted: #4f6455;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Avenir Next', 'Helvetica Neue', Arial, sans-serif;
+    color: var(--ink); background: var(--paper);
+    font-size: 10.5pt; line-height: 1.5;
+  }
+  .page { padding: 48px 56px; }
+  header.masthead {
+    background: var(--navy); color: #fff;
+    padding: 44px 56px 36px;
+  }
+  .masthead .kicker { text-transform: uppercase; letter-spacing: 3px; font-size: 8.5pt; color: var(--gold); font-weight: 600; }
+  .masthead h1 { font-size: 26pt; font-weight: 700; margin: 6px 0 4px; }
+  .masthead .sub { font-size: 11pt; color: #cfe8c0; }
+  .stats { display: flex; gap: 14px; margin: 26px 0 6px; }
+  .stat {
+    flex: 1; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.18);
+    border-radius: 8px; padding: 12px 14px;
+  }
+  .stat .n { font-size: 17pt; font-weight: 700; color: var(--gold); }
+  .stat .l { font-size: 8pt; text-transform: uppercase; letter-spacing: 1.2px; color: #d4e2cd; }
+  h2 {
+    font-size: 14pt; color: var(--navy); margin: 26px 0 10px;
+    padding-bottom: 6px; border-bottom: 2px solid var(--gold);
+  }
+  h3 { font-size: 11pt; color: var(--navy); margin: 14px 0 4px; }
+  p { margin: 6px 0; }
+  ul { margin: 4px 0 10px 18px; }
+  li { margin: 2.5px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; font-size: 9.5pt; }
+  th { background: var(--soft); text-align: left; padding: 7px 10px; border-bottom: 2px solid var(--line); font-size: 8.5pt; text-transform: uppercase; letter-spacing: 1px; color: var(--navy); }
+  td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .pill { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 8pt; font-weight: 600; }
+  .pill.high { background: #f6e3e1; color: #8c2f26; }
+  .pill.fixed { background: #e3efe4; color: #2c5f34; }
+  .two-col { display: flex; gap: 28px; }
+  .two-col > div { flex: 1; }
+  .note { color: var(--muted); font-size: 9pt; }
+  code { font-family: 'SF Mono', Menlo, monospace; font-size: 8.5pt; background: var(--soft); padding: 1px 4px; border-radius: 3px; }
+  footer { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 8.5pt; display: flex; justify-content: space-between; }
+  .avoid-break { break-inside: avoid; }
+  @page { size: Letter; margin: 0; }
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <div class="kicker">Garden Grow · Internal Build Report</div>
+  <h1>Deep Greenhouse: A Dark, Glowing Redesign</h1>
+  <div class="sub">December 8–9, 2026 · branch <b>feat/deep-greenhouse</b> → main · commits 8532ad6 → 22ab447 · pushed &amp; deployed to Vercel</div>
+  <div class="stats">
+    <div class="stat"><div class="n">10</div><div class="l">Commits</div></div>
+    <div class="stat"><div class="n">+3.6k</div><div class="l">Lines added</div></div>
+    <div class="stat"><div class="n">35</div><div class="l">Source files</div></div>
+    <div class="stat"><div class="n">4</div><div class="l">New components</div></div>
+    <div class="stat"><div class="n">5</div><div class="l">Review fixes</div></div>
+  </div>
+</header>
+
+<div class="page">
+
+<h2>What happened</h2>
+<p>The brief was to make the visuals much richer: deep dark greens, strong plant atmosphere, and a Bed Designer that makes clear what grows in your zone, which plants are good neighbors, which should be kept apart, and how much space each one needs. Five inspiration screenshots set the direction. The main one was a seedling glowing in black soil with faint lime grid lines. The work ran in three agent waves. First, one specialist built the design-system foundation and the home page. Then two specialists worked in parallel: one on the Bed Designer and companions, one on the results, plant and My Garden pages plus the overall flow. Each wave was checked with screenshots of the running app at 1440 and 390 widths. An independent code review found five issues, all fixed before shipping. TypeScript, ESLint and the production build passed. The branch fast-forwarded to main and went live the next morning after approval.</p>
+
+<h2>Shipped, by area</h2>
+<div class="two-col">
+<div>
+<h3>Design system &amp; atmosphere</h3>
+<ul>
+  <li>New dark token set: night/loam/forest/canopy surfaces, mist/fern/dim text, a lime glow accent, and marigold, coleus, lavender and cedar jewel tones</li>
+  <li>Color meanings: friend = glow, foe = coleus, space = marigold</li>
+  <li>Reusable <code>gg-card</code>, <code>gg-glass</code>, <code>gg-chip</code>, <code>gg-btn</code> and <code>gg-input</code> classes, plus one global lime focus ring</li>
+  <li>Fixed background of near-black soil grain with a faint perspective lime grid and pulsing nodes, built in CSS/SVG with no images; reduced-motion safe</li>
+  <li>Old token names kept as documented, deprecated remaps</li>
+  <li><b>Fixed:</b> the base link color rule sat outside Tailwind's layers and silently overrode every <code>text-*</code> class</li>
+</ul>
+<h3>Home &amp; shell</h3>
+<ul>
+  <li>Glowing lime sprout hero rising from grid nodes</li>
+  <li>Glow-focus ZIP form, dark-glass nav and footer</li>
+  <li>Favicon and Open Graph image recolored</li>
+</ul>
+<h3>Results, plant, My Garden</h3>
+<ul>
+  <li>Zone hero badge with frost-date chips; filter chips with counts</li>
+  <li>Plant cards with a glow behind each icon; they lift on hover and fade in one after another</li>
+  <li>Month-strip planting calendar with frost lines</li>
+  <li>My Garden tabs numbered 1 to 3, with an empty state</li>
+</ul>
+</div>
+<div>
+<h3>Bed Designer (the showpiece)</h3>
+<ul>
+  <li><code>BedPlantPalette</code>: a searchable plant palette that knows your zone. "What grows in Zone X" comes first; the rest are dimmed as not suited.</li>
+  <li>Live tile badges checked against the bed: "Good neighbor to…", "Clashes with…", "needs N″", "won't fit"</li>
+  <li><code>BedHealth</code> panel: Good neighbors, Keep apart (with how far apart the layout put each pair), and Space</li>
+  <li>Cedar frame, dark speckled soil, glowing plant circles, lime threads to friends, rose dashes to foes, and a dashed "Won't fit" area for plants that overflow</li>
+  <li>Space-used meter; long beds draw sideways on wide screens</li>
+  <li>Companions tab uses the same Good neighbors / Keep apart wording</li>
+</ul>
+<h3>Flow</h3>
+<ul>
+  <li><code>SavedDock</code>: a floating "N saved · Plan your bed →" bar</li>
+  <li><code>AddToBedButton</code> on plant pages saves the plant, adds it to the bed plan and opens the Bed Layout tab</li>
+  <li>"Design a bed with these" button in My Plants; zone breadcrumbs throughout</li>
+</ul>
+</div>
+</div>
+
+<div class="avoid-break">
+<h2>Review &amp; hardening</h2>
+<table>
+  <tr><th>Finding</th><th>Severity</th><th>Status</th></tr>
+  <tr><td>Plants wider than the bed (e.g. 72″ squash in a 4 ft bed) counted as fitting and were drawn outside the frame. The engine only checked length.</td><td>Medium</td><td><span class="pill fixed">FIXED</span></td></tr>
+  <tr><td>Dimmed "not suited to zone" tiles lowered their text contrast to about 2.3:1</td><td>Medium</td><td><span class="pill fixed">FIXED</span></td></tr>
+  <tr><td><code>--color-dim</code> was only 3.66:1 on card surfaces. Raised to #849c88, now 4.76:1 or better.</td><td>Medium</td><td><span class="pill fixed">FIXED</span></td></tr>
+  <tr><td>Pages outside the bed plan printed light text on white paper. Added a global black-on-white print sheet.</td><td>Medium</td><td><span class="pill fixed">FIXED</span></td></tr>
+  <tr><td>The "won't fit" check ran about 50 full layouts per keystroke. Now debounced and cached.</td><td>Low</td><td><span class="pill fixed">FIXED</span></td></tr>
+</table>
+<p class="note">Checked and clean: hydration between server and browser, getSnapshot stability (no repeat of React #185), server/client boundaries, the AddToBedButton ↔ bedPlan format, friend/foe symmetry, and reduced-motion coverage on every new animation.</p>
+</div>
+
+<div class="avoid-break">
+<h2>Deliberately not built</h2>
+<table>
+  <tr><th>Item</th><th>Priority</th><th>Notes</th></tr>
+  <tr><td>Harvest band checked against first frost</td><td>Medium</td><td>Currently planting date plus days to maturity, labelled approximate</td></tr>
+  <tr><td>Keyboard access to plant circles in the bed diagram</td><td>Medium</td><td>Predates this branch; palette tiles are keyboard-accessible</td></tr>
+  <tr><td>Phone-sized plant palette</td><td>Low</td><td>Scrolls inside its own box in the narrow column</td></tr>
+  <tr><td>Fairer choice of which foe overflows</td><td>Low</td><td>The engine places the second foe group last, so in a full bed it is usually the one bumped</td></tr>
+  <tr><td>Trim repo screenshots</td><td>Low</td><td>About 17 MB of PNGs in docs/; the first push hit the HTTP buffer limit</td></tr>
+  <tr><td>Git-connect the Vercel project</td><td>Low</td><td>Deploys are still a manual <code>vercel --prod</code></td></tr>
+</table>
+</div>
+
+<h2>Paper trail</h2>
+<ul>
+  <li>Inspiration: <code>docs/inspo/01–05.png</code></li>
+  <li>Wave screenshots: <code>docs/redesign/wave1-*.png</code>, <code>wave2-pages-*.png</code>, <code>wave2-bed-*.png</code></li>
+  <li>Tokens and utilities: <code>src/app/globals.css</code> (deprecated remap table in the header comment)</li>
+  <li>New components: <code>BedPlantPalette.tsx</code>, <code>BedHealth.tsx</code>, <code>SavedDock.tsx</code>, <code>AddToBedButton.tsx</code></li>
+  <li>Live: <code>https://garden-grow-sable.vercel.app</code></li>
+</ul>
+
+<footer>
+  <span>cieragrace/garden-grow · main @ 22ab447</span>
+  <span>Report generated December 9, 2026</span>
+</footer>
+
+</div>
+</body>
+</html>
