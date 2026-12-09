@@ -237,11 +237,20 @@ function PaletteTile({
     .filter(Boolean)
     .join(", ");
 
+  // Out-of-zone tiles are dimmed via the BORDER and ICON only; the text keeps
+  // full AA contrast (dimming the whole tile dropped captions to ~2.3:1).
+  const dimmed = !inZone;
   const edge = foeNames.length
-    ? "border-foe/60"
+    ? dimmed
+      ? "border-foe/35"
+      : "border-foe/60"
     : friendNames.length
-      ? "border-friend/45"
-      : "border-border";
+      ? dimmed
+        ? "border-friend/25"
+        : "border-friend/45"
+      : dimmed
+        ? "border-border/50"
+        : "border-border";
 
   return (
     <button
@@ -250,14 +259,14 @@ function PaletteTile({
       aria-label={label}
       className={`group relative flex h-full w-full flex-col rounded-lg border bg-surface-sunken/80 p-2.5 text-left transition-[border-color,background-color,box-shadow] hover:bg-surface-raised ${edge} ${
         inBed ? "gg-glow-edge" : ""
-      } ${!inZone ? "opacity-55 hover:opacity-90" : ""}`}
+      }`}
     >
       <span className="flex items-start justify-between gap-1">
         <span
           aria-hidden="true"
-          className={`gg-bed-tile-icon inline-flex rounded-full p-1 ${
+          className={`gg-bed-tile-icon inline-flex rounded-full p-1 transition-[opacity,filter] ${
             inBed ? "bg-friend/15" : "bg-canopy/60"
-          }`}
+          } ${dimmed ? "opacity-45 grayscale group-hover:opacity-90 group-hover:grayscale-0" : ""}`}
         >
           <VeggieIcon emoji={plant.emoji} name={plant.name} size={30} />
         </span>

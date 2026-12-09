@@ -74,7 +74,7 @@ export default function Nav() {
     `${LINK_BASE} ${active ? LINK_ACTIVE : LINK_IDLE}`;
 
   return (
-    <header className="gg-glass sticky top-0 z-20 border-b border-border/80 shadow-[0_1px_0_rgb(163_232_106/0.05),0_10px_30px_-20px_rgb(0_0_0/0.9)]">
+    <header className="gg-nav gg-glass sticky top-0 z-20 border-b border-border/80 shadow-[0_1px_0_rgb(163_232_106/0.05),0_10px_30px_-20px_rgb(0_0_0/0.9)]">
       <nav
         className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-6"
         aria-label="Primary"

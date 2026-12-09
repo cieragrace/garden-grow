@@ -24,7 +24,7 @@
   /* ---- Text ---- */
   --color-mist: #e6eee2; /* primary text */
   --color-fern: #a9c0a6; /* muted / secondary text */
-  --color-dim: #6f8873; /* captions, placeholders, disabled (AA on night) */
+  --color-dim: #849c88; /* captions, placeholders, disabled (AA on night, canopy + .gg-card) */
 
   /* ---- Greens ---- */
   --color-leaf: #6fbf73; /* foliage green: icons, links, friendly fills */
@@ -371,6 +371,60 @@
 @media (prefers-reduced-motion: reduce) {
   .gg-atmos-node {
     animation: none;
+  }
+}
+
+/* Print (every page): the dark greenhouse becomes a light paper sheet.
+   Mist-on-night would print as near-invisible pale text on white paper, so
+   ink goes black, surfaces flatten to white with silver hairlines, and the
+   decorative layers (atmosphere, glows, the floating Saved dock) drop out.
+   The ink/surface rules skip pages that have #bed-print-area — the Bed
+   Designer has its own sheet rules below and further down this file. */
+@media print {
+  html,
+  body {
+    background: white !important;
+    color-scheme: light;
+  }
+  .gg-atmos,
+  .gg-saved-dock {
+    display: none !important;
+  }
+  .gg-nav {
+    position: static !important;
+    background: white !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-color: silver !important;
+    box-shadow: none !important;
+  }
+  .gg-nav * {
+    filter: none !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+  body:not(:has(#bed-print-area)) * {
+    color: black !important;
+    text-shadow: none !important;
+    box-shadow: none !important;
+    filter: none !important;
+  }
+  /* Grow-light halos, card-media washes and glows are gradient
+     backgrounds (often on ::before/::after); none of them carry meaning. */
+  body:not(:has(#bed-print-area)) :is(*, *::before, *::after) {
+    background-image: none !important;
+  }
+  body:not(:has(#bed-print-area)) :is(.gg-card, .gg-glass, .gg-chip, .gg-btn, .gg-btn-ghost, button, [class*="bg-"]) {
+    background: white !important;
+    border-color: silver !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  body:not(:has(#bed-print-area)) :is(.gg-card, .gg-glass, .gg-chip) {
+    border: 1px solid silver !important;
+  }
+  body:not(:has(#bed-print-area)) :is(.gg-card, li) {
+    break-inside: avoid;
   }
 }
 

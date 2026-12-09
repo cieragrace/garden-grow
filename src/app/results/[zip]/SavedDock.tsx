@@ -15,7 +15,7 @@ export default function SavedDock() {
   if (count === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-3 sm:bottom-6">
+    <div className="gg-saved-dock pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-3 sm:bottom-6 print:hidden">
       <div
         className={`gg-glass gg-glow-edge pointer-events-auto bg-night/90 flex items-center gap-1 rounded-full border p-1.5 pl-4 ${styles.dock}`}
         role="status"

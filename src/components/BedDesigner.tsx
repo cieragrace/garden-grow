@@ -20,7 +20,7 @@
  * CSS variables). `.gg-bed-*` print rules turn it into a light paper sheet.
  */
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   layoutBed,
@@ -57,6 +57,8 @@ const DIAGRAM_MAX_H = 560;
 const DIAGRAM_PAD = 38; // room for dimension labels + frame around the bed
 /** Visual thickness of the cedar frame, in px (outside the to-scale soil). */
 const FRAME_PX = 14;
+/** Clear px gap between the bed frame and the "won't fit" spill shelf. */
+const SPILL_GAP_PX = FRAME_PX + 12;
 
 /** Verdict → tone + friendly copy. */
 const VERDICT_COPY: Record<
@@ -105,12 +107,31 @@ function pairsWhere(ids: string[], rel: (a: string, b: string) => boolean): [str
   return out;
 }
 
+/** Footprint per plant, parsed once (the probe runs ~1 layout per plant). */
+const SPACING_BY_ID: ReadonlyMap<string, number> = new Map(
+  ALL_PLANTS.map((p) => [p.id, parseSpacingInches(p.rowSpacing)]),
+);
+
+/** Settle delay for the "won't fit" probe behind the size inputs. */
+const PROBE_DEBOUNCE_MS = 150;
+
+/** Trailing-edge debounce of a value (initial value is used immediately). */
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    if (Object.is(settled, value)) return;
+    const t = window.setTimeout(() => setSettled(value), ms);
+    return () => window.clearTimeout(t);
+  }, [value, ms, settled]);
+  return settled;
+}
+
 /** Run the engine for a qty map (shared by the live layout and "won't fit" probes). */
 function layoutFor(widthFt: number, lengthFt: number, qty: QtyMap): BedLayout {
   const rows = ALL_PLANTS.filter((p) => (qty[p.id] ?? 0) > 0);
   const items: BedItem[] = rows.map((p) => ({
     plantId: p.id,
-    spacingIn: parseSpacingInches(p.rowSpacing),
+    spacingIn: SPACING_BY_ID.get(p.id) ?? parseSpacingInches(p.rowSpacing),
     qty: qty[p.id],
   }));
   const foePairs = pairsWhere(rows.map((p) => p.id), areFoes);
@@ -213,15 +234,39 @@ export default function BedDesigner() {
     [foePairs, layout],
   );
 
-  /** Plants for which ONE more instance would push something off the bed. */
+  /** Plants for which ONE more instance would push something off the bed.
+   *  The probe (one layout per palette plant) runs off DEBOUNCED size inputs
+   *  and a DEFERRED plan, so typing a size or tapping tiles never blocks on
+   *  it; the settled result is identical to probing the live values. */
+  const probeWidthFt = useDebounced(widthFt, PROBE_DEBOUNCE_MS);
+  const probeLengthFt = useDebounced(lengthFt, PROBE_DEBOUNCE_MS);
+  const probeQty = useDeferredValue(qty);
   const wontFit = useMemo(() => {
+    const base =
+      probeWidthFt === widthFt && probeLengthFt === lengthFt && probeQty === qty
+        ? layout
+        : layoutFor(probeWidthFt, probeLengthFt, probeQty);
+    const wIn = probeWidthFt * INCHES_PER_FOOT;
+    const lIn = probeLengthFt * INCHES_PER_FOOT;
     const out = new Set<string>();
     for (const p of ALL_PLANTS) {
-      const probe = layoutFor(widthFt, lengthFt, { ...qty, [p.id]: (qty[p.id] ?? 0) + 1 });
-      if (probe.overflow > layout.overflow) out.add(p.id);
+      // A footprint bigger than the bed always overflows (engine guarantee),
+      // so skip the full layout for it.
+      const d = SPACING_BY_ID.get(p.id) ?? 0;
+      if (d > wIn || d > lIn) {
+        out.add(p.id);
+        continue;
+      }
+      const probe = layoutFor(probeWidthFt, probeLengthFt, {
+        ...probeQty,
+        [p.id]: (probeQty[p.id] ?? 0) + 1,
+      });
+      if (probe.overflow > base.overflow) out.add(p.id);
     }
     return out;
-  }, [widthFt, lengthFt, qty, layout.overflow]);
+    // `layout` is only reused when it was built from the exact probe inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [probeWidthFt, probeLengthFt, probeQty]);
 
   const hasPlants = planRows.length > 0;
 
@@ -645,16 +690,37 @@ function BedDiagram({
   landscape: boolean;
   empty: boolean;
 }) {
-  const { bedWidthIn, bedLengthIn, placements } = layout;
+  const { bedWidthIn, bedLengthIn } = layout;
+
+  /** Engine coords (inches; x across width, y down length) → display inches. */
+  const disp = (xIn: number, yIn: number): [number, number] =>
+    landscape ? [yIn, xIn] : [xIn, yIn];
+
+  // Content extent includes the overflow shelf the engine parks past the far
+  // end (and any oversize plant wider than the bed), so the spill zone is
+  // visible instead of clipped. Overflow is pushed a fixed px gap clear of the
+  // cedar frame so a "won't fit" disc never overlaps the bed.
+  const rawPlacements = layout.placements;
+  const overflowing = rawPlacements.some((p) => !p.fits);
+  const extent = (ps: readonly { xIn: number; yIn: number; diameterIn: number }[]) => ({
+    acrossIn: Math.max(bedWidthIn, ...ps.map((p) => p.xIn + p.diameterIn / 2)),
+    lenIn: Math.max(bedLengthIn, ...ps.map((p) => p.yIn + p.diameterIn / 2 + 4)),
+  });
+  const scaleFor = (acrossIn: number, lenIn: number) => {
+    const [w, h] = disp(acrossIn, lenIn);
+    return Math.min(DIAGRAM_MAX_W / Math.max(w, 1), DIAGRAM_MAX_H / Math.max(h, 1));
+  };
+  const raw = extent(rawPlacements);
+  const spillGapIn = overflowing ? SPILL_GAP_PX / scaleFor(raw.acrossIn, raw.lenIn) : 0;
+  const placements = overflowing
+    ? rawPlacements.map((p) => (p.fits ? p : { ...p, yIn: p.yIn + spillGapIn }))
+    : rawPlacements;
+  const { acrossIn: contentAcrossIn, lenIn: contentLenIn } = extent(placements);
 
   // Hover (desktop) or tap (touch) focuses a plant: its disc highlights,
   // companion threads draw to neighbors, and the inspector card fills in.
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const focus = placements.find((p) => placementKey(p) === focusKey) ?? null;
-
-  /** Engine coords (inches; x across width, y down length) → display inches. */
-  const disp = (xIn: number, yIn: number): [number, number] =>
-    landscape ? [yIn, xIn] : [xIn, yIn];
 
   /** Threads from the focused plant to the NEAREST instance of each related
    *  species (nearest only, so a bed of 8 carrots isn't spaghetti). */
@@ -708,22 +774,11 @@ function BedDiagram({
     return s;
   }, [foeStatus]);
 
-  // Content extent along the bed's length includes overflow that spills past
-  // the end, so the spill zone is visible instead of clipped.
-  const contentLenIn = Math.max(
-    bedLengthIn,
-    ...placements.map((p) => p.yIn + p.diameterIn / 2 + 4),
-  );
-  const overflowing = contentLenIn > bedLengthIn + 4.01;
-
   const [bedWIn, bedHIn] = disp(bedWidthIn, bedLengthIn);
-  const [contentWIn, contentHIn] = disp(bedWidthIn, contentLenIn);
+  const [contentWIn, contentHIn] = disp(contentAcrossIn, contentLenIn);
 
   // Uniform px-per-inch scale fitting the bed (plus any spill) in the panel.
-  const scale = Math.min(
-    DIAGRAM_MAX_W / Math.max(contentWIn, 1),
-    DIAGRAM_MAX_H / Math.max(contentHIn, 1),
-  );
+  const scale = scaleFor(contentAcrossIn, contentLenIn);
   const bedW = bedWIn * scale;
   const bedH = bedHIn * scale;
   const contentW = contentWIn * scale;
@@ -826,8 +881,8 @@ function BedDiagram({
                 <rect
                   x={landscape ? bedW + FRAME_PX + 2 : -FRAME_PX}
                   y={landscape ? -FRAME_PX : bedH + FRAME_PX + 2}
-                  width={landscape ? contentW - bedW : bedW + FRAME_PX * 2}
-                  height={landscape ? bedH + FRAME_PX * 2 : contentH - bedH}
+                  width={landscape ? contentW - bedW : contentW + FRAME_PX * 2}
+                  height={landscape ? contentH + FRAME_PX * 2 : contentH - bedH}
                   rx={10}
                   className="fill-space/[0.07] stroke-space/70"
                   strokeWidth={1.5}

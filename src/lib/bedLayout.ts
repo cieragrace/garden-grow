@@ -62,7 +62,11 @@ export type Placement = {
   yIn: number;
   /** Circle diameter, in inches (equals the item's spacingIn). */
   diameterIn: number;
-  /** False when the circle extends past the bed's length (overflow). */
+  /**
+   * False when the circle doesn't fit inside the bed (wider/longer than the
+   * bed, or past its length). Non-fitting circles are re-positioned onto an
+   * overflow shelf starting at y = bedLengthIn (outside the frame).
+   */
   fits: boolean;
 };
 
@@ -308,9 +312,30 @@ export function layoutBed(
   let placed = 0;
   let overflow = 0;
 
+  // Plants whose footprint is wider OR longer than the whole bed can never
+  // fit. They must not open a row (that would shove every later row down and
+  // falsely overflow plants that do fit); they go straight to the overflow
+  // shelf below the bed. Their placement index is remembered so the output
+  // order stays largest-first.
+  const oversize: number[] = [];
+
   for (const inst of instances) {
     const d = inst.diameterIn;
     const r = d / 2;
+
+    if (d > bedWidthIn || d > bedLengthIn) {
+      oversize.push(placements.length);
+      placements.push({
+        plantId: inst.plantId,
+        instance: inst.instance,
+        xIn: r,
+        yIn: r,
+        diameterIn: d,
+        fits: false,
+      });
+      overflow += 1;
+      continue;
+    }
 
     let row: Row | undefined;
     for (const rw of rows) {
@@ -337,7 +362,9 @@ export function layoutBed(
 
     const xIn = row.cursorX + r;
     const yIn = row.top + r;
-    const fits = row.top + d <= bedLengthIn;
+    // Width is guaranteed by the oversize guard + the cursorX check (a fresh
+    // row starts at x 0 and d <= bedWidthIn), so only the length can overflow.
+    const fits = d <= bedWidthIn && row.top + d <= bedLengthIn;
 
     placements.push({
       plantId: inst.plantId,
@@ -353,6 +380,31 @@ export function layoutBed(
 
     row.cursorX += d;
     row.ids.add(inst.plantId);
+  }
+
+  // --- Overflow shelf. -----------------------------------------------------
+  // Every plant that does not fit is re-packed onto shelves that start at the
+  // bed's far end (y = bedLengthIn), so nothing that "won't fit" is drawn
+  // straddling or inside the frame. Same left→right shelf rule as the bed;
+  // an oversize circle sits alone on its shelf at x = 0 (it may stick out
+  // past the bed width — the UI widens the spill zone to hold it).
+  {
+    let top = bedLengthIn;
+    let cursorX = 0;
+    let height = 0;
+    for (const p of placements) {
+      if (p.fits) continue;
+      const d = p.diameterIn;
+      if (cursorX > 0 && cursorX + d > bedWidthIn) {
+        top += height;
+        cursorX = 0;
+        height = 0;
+      }
+      p.xIn = cursorX + d / 2;
+      p.yIn = top + d / 2;
+      cursorX += d;
+      height = Math.max(height, d);
+    }
   }
 
   // --- Area used percentage (circle-area model; see doc above). ----------
