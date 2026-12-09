@@ -3,34 +3,40 @@
 /**
  * BedDesigner — a to-scale raised-bed layout tool (Garden hub "Bed Layout" tab).
  *
- * The user sets a bed size in FEET, then adds plants with quantity steppers.
- * Each plant's rowSpacing (parsed to inches via parseSpacingInches) is the
- * diameter of its circular "footprint" — the room a mature plant needs. We also
- * pass companion FOE pairs so the engine pushes foes to opposite sides. We hand
- * the bed dimensions (feet →
- * inches) and the plant quantities to the pure `layoutBed` engine, then render
- * the returned Placement[] as a to-scale SVG: a real rectangle with foot
- * gridlines, dimension labels, and one circle per plant instance sized to its
- * real spacing footprint. Overflow circles (fits === false) are drawn in a
- * warning amber so overcrowding is visible at a glance.
+ * The planner answers four questions at a glance:
+ *   1. What can grow here?  BedPlantPalette ranks plants by the user's zone.
+ *   2. Good neighbors?      Friend pairs glow lime (tiles, threads, Bed health).
+ *   3. Keep apart?          Foe pairs are split by the engine and drawn as
+ *                           coleus dashed links + a loud Bed health card.
+ *   4. Room?                Every plant shows its footprint; the bed shows a
+ *                           space meter and overflow spills in marigold.
  *
- * All geometry lives in lib/bedLayout.ts; this component is purely the UI + the
- * input/quantity state.
+ * Geometry lives in lib/bedLayout.ts (pure). The diagram renders the returned
+ * placements to scale as glowing discs on dark soil in a cedar frame. On wide
+ * screens a long bed is drawn landscape (length across) — purely a display
+ * transpose; the engine still packs across the bed's width.
+ *
+ * Colors come from globals.css tokens (Tailwind fill-/stroke- utilities and
+ * CSS variables). `.gg-bed-*` print rules turn it into a light paper sheet.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   layoutBed,
   parseSpacingInches,
   type BedItem,
+  type BedLayout,
   type BedVerdict,
 } from "@/lib/bedLayout";
 import { plants as ALL_PLANTS, getPlantById, maturityDays } from "@/data/plants";
 import { useGarden } from "@/lib/useGarden";
+import { useLastZone } from "@/lib/useLastZone";
 import { areFoes, areFriends } from "@/lib/companions";
 import { readBedPlan, writeBedPlan } from "@/lib/bedPlan";
 import VeggieIcon from "@/components/VeggieIcon";
+import BedPlantPalette from "@/components/BedPlantPalette";
+import BedHealth, { SpaceMeter, foeGap, type FoeStatus } from "@/components/BedHealth";
 
 /* ------------------------------------------------------------------------- *
  * Constants
@@ -45,40 +51,40 @@ const PRESETS: { label: string; widthFt: number; lengthFt: number }[] = [
   { label: "3 × 6", widthFt: 3, lengthFt: 6 },
 ];
 
-/** Diagram sizing bounds (px). */
+/** Diagram sizing bounds (px, before the SVG scales to its container). */
 const DIAGRAM_MAX_W = 640;
-const DIAGRAM_MAX_H = 520;
-const DIAGRAM_PAD = 34; // room for dimension labels + frame around the bed
-/** Visual thickness of the wooden frame, in px (outside the to-scale soil). */
-const FRAME_PX = 10;
+const DIAGRAM_MAX_H = 560;
+const DIAGRAM_PAD = 38; // room for dimension labels + frame around the bed
+/** Visual thickness of the cedar frame, in px (outside the to-scale soil). */
+const FRAME_PX = 14;
 
-/** Verdict → palette + friendly copy. */
+/** Verdict → tone + friendly copy. */
 const VERDICT_COPY: Record<
   BedVerdict,
   { label: string; tone: string; line: (overflow: number) => string }
 > = {
   roomy: {
     label: "Roomy",
-    tone: "text-garden",
-    line: () => "Roomy — plenty of space to spread out.",
+    tone: "text-glow-soft",
+    line: () => "Roomy. Plenty of space to spread out.",
   },
   snug: {
     label: "Snug",
-    tone: "text-leaf",
-    line: () => "Snug — a comfortable, well-used bed.",
+    tone: "text-friend",
+    line: () => "Snug. A comfortable, well-used bed.",
   },
   cramped: {
     label: "Cramped",
-    tone: "text-carrot-deep",
-    line: () => "Cramped — give them a little more room.",
+    tone: "text-space",
+    line: () => "Cramped. Give them a little more room.",
   },
   overcrowded: {
     label: "Overcrowded",
-    tone: "text-carrot-deep",
+    tone: "text-space",
     line: (overflow) =>
       overflow > 0
-        ? `Overcrowded — ${overflow} plant${overflow === 1 ? "" : "s"} won't have room.`
-        : "Overcrowded — there's not enough room for all of these.",
+        ? `Overcrowded. ${overflow} plant${overflow === 1 ? "" : "s"} won't fit.`
+        : "Overcrowded. Not enough room for all of these.",
   },
 };
 
@@ -88,8 +94,51 @@ const VERDICT_COPY: Record<
 
 type QtyMap = Record<string, number>;
 
+/** Unordered pairs among ids that satisfy `rel`. */
+function pairsWhere(ids: string[], rel: (a: string, b: string) => boolean): [string, string][] {
+  const out: [string, string][] = [];
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      if (rel(ids[i], ids[j])) out.push([ids[i], ids[j]]);
+    }
+  }
+  return out;
+}
+
+/** Run the engine for a qty map (shared by the live layout and "won't fit" probes). */
+function layoutFor(widthFt: number, lengthFt: number, qty: QtyMap): BedLayout {
+  const rows = ALL_PLANTS.filter((p) => (qty[p.id] ?? 0) > 0);
+  const items: BedItem[] = rows.map((p) => ({
+    plantId: p.id,
+    spacingIn: parseSpacingInches(p.rowSpacing),
+    qty: qty[p.id],
+  }));
+  const foePairs = pairsWhere(rows.map((p) => p.id), areFoes);
+  return layoutBed(
+    { widthIn: widthFt * INCHES_PER_FOOT, lengthIn: lengthFt * INCHES_PER_FOOT },
+    items,
+    { foePairs },
+  );
+}
+
+/** True at the `sm` breakpoint and up (client only; the hub mounts us post-hydration). */
+function useWide(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const mq = window.matchMedia("(min-width: 640px)");
+      mq.addEventListener("change", cb);
+      return () => mq.removeEventListener("change", cb);
+    },
+    () => window.matchMedia("(min-width: 640px)").matches,
+    () => true,
+  );
+}
+
 export default function BedDesigner() {
   const { saved } = useGarden();
+  const lastZone = useLastZone();
+  const zone = lastZone?.zone ?? null;
+  const wide = useWide();
 
   // A shared link (?w=4&l=8&p=tomato:2,basil:4) beats the persisted plan on
   // first render so "copy link to my plan" opens the exact same bed for the
@@ -111,12 +160,9 @@ export default function BedDesigner() {
 
   // Plant quantities, keyed by plant id. Restored from the persisted plan when
   // one exists (even an intentionally-emptied one); otherwise INTENTIONALLY
-  // seeded from `saved` once on mount (lazy initializer) — after that, qty is
+  // seeded from `saved` once on mount (lazy initializer). After that, qty is
   // user-owned local state and deliberately does NOT track later changes to
-  // `saved` (e.g. saving/removing plants from another tab while Bed stays
-  // mounted). This avoids clobbering the counts the user has hand-tuned here;
-  // the "Add my saved plants" button is the explicit, opt-in way to pull in
-  // newly-saved plants.
+  // `saved`; the "Add my saved plants" button is the explicit opt-in.
   const [qty, setQty] = useState<QtyMap>(() => {
     if (urlPlan) return urlPlan.qty;
     const stored = readBedPlan();
@@ -129,69 +175,53 @@ export default function BedDesigner() {
   // Share feedback for the copy-link button.
   const [copied, setCopied] = useState(false);
 
-  // Season view: null = plants drawn at mature footprint (the default and the
-  // spacing-planning view). A number = "day N of the season" — circles shrink
-  // toward seedling size and grow back as you scrub.
+  // Season view: null = mature footprint (the spacing-planning view). A number
+  // = "day N of the season": circles shrink toward seedlings and regrow.
   const [seasonDay, setSeasonDay] = useState<number | null>(null);
 
   // Free-typing drafts for the size inputs: the committed feet update live
-  // whenever the draft parses in-range, and clamping happens only on blur —
-  // so clearing the field or typing a two-digit value doesn't get snapped
-  // mid-keystroke by the controlled input.
+  // whenever the draft parses in-range; clamping happens only on blur.
   const [widthDraft, setWidthDraft] = useState<string | null>(null);
   const [lengthDraft, setLengthDraft] = useState<string | null>(null);
 
-  // Write-through persistence: the tuned plan survives refresh/tab close,
-  // matching how saved plants already behave.
+  // Write-through persistence: the tuned plan survives refresh/tab close.
   useEffect(() => {
     writeBedPlan({ widthFt, lengthFt, qty });
   }, [widthFt, lengthFt, qty]);
 
-  // The picker's currently-selected (not-yet-added) plant id.
-  const [pickId, setPickId] = useState("");
-
   /** Plants currently in the plan, in dataset order, with resolved spacing. */
-  const planRows = useMemo(() => {
-    return ALL_PLANTS.filter((p) => (qty[p.id] ?? 0) > 0).map((plant) => ({
-      plant,
-      count: qty[plant.id],
-      // Footprint diameter = ROW spacing (the room a mature plant needs).
-      spacingIn: parseSpacingInches(plant.rowSpacing),
-    }));
-  }, [qty]);
-
-  /** Companion FOE pairs among the planned plants, so the engine pushes them
-   *  to opposite sides of the bed. */
-  const foePairs = useMemo(() => {
-    const ids = planRows.map((r) => r.plant.id);
-    const pairs: [string, string][] = [];
-    for (let i = 0; i < ids.length; i++) {
-      for (let j = i + 1; j < ids.length; j++) {
-        if (areFoes(ids[i], ids[j])) pairs.push([ids[i], ids[j]]);
-      }
-    }
-    return pairs;
-  }, [planRows]);
-
-  /** Build BedItem[] and run the pure layout engine. */
-  const layout = useMemo(() => {
-    const dims = {
-      widthIn: widthFt * INCHES_PER_FOOT,
-      lengthIn: lengthFt * INCHES_PER_FOOT,
-    };
-    const items: BedItem[] = planRows.map(({ plant, count, spacingIn }) => ({
-      plantId: plant.id,
-      spacingIn,
-      qty: count,
-    }));
-    return layoutBed(dims, items, { foePairs });
-  }, [widthFt, lengthFt, planRows, foePairs]);
-
-  /** Plants the user can still add (not already in the plan), for the picker. */
-  const addablePlants = useMemo(
-    () => ALL_PLANTS.filter((p) => (qty[p.id] ?? 0) === 0),
+  const planRows = useMemo(
+    () =>
+      ALL_PLANTS.filter((p) => (qty[p.id] ?? 0) > 0).map((plant) => ({
+        plant,
+        count: qty[plant.id],
+        // Footprint diameter = ROW spacing (the room a mature plant needs).
+        spacingIn: parseSpacingInches(plant.rowSpacing),
+      })),
     [qty],
   );
+  const planIds = useMemo(() => planRows.map((r) => r.plant.id), [planRows]);
+
+  const foePairs = useMemo(() => pairsWhere(planIds, areFoes), [planIds]);
+  const friendPairs = useMemo(() => pairsWhere(planIds, areFriends), [planIds]);
+
+  const layout = useMemo(() => layoutFor(widthFt, lengthFt, qty), [widthFt, lengthFt, qty]);
+
+  /** How far the layout managed to split each foe pair. */
+  const foeStatus = useMemo<FoeStatus[]>(
+    () => foePairs.map(([a, b]) => ({ a, b, gapIn: foeGap(layout, a, b) })),
+    [foePairs, layout],
+  );
+
+  /** Plants for which ONE more instance would push something off the bed. */
+  const wontFit = useMemo(() => {
+    const out = new Set<string>();
+    for (const p of ALL_PLANTS) {
+      const probe = layoutFor(widthFt, lengthFt, { ...qty, [p.id]: (qty[p.id] ?? 0) + 1 });
+      if (probe.overflow > layout.overflow) out.add(p.id);
+    }
+    return out;
+  }, [widthFt, lengthFt, qty, layout.overflow]);
 
   const hasPlants = planRows.length > 0;
 
@@ -226,12 +256,6 @@ export default function BedDesigner() {
     });
   }
 
-  function addPlant(id: string) {
-    if (!id) return;
-    setQty((prev) => (prev[id] ? prev : { ...prev, [id]: 1 }));
-    setPickId("");
-  }
-
   function addFromSaved() {
     setQty((prev) => {
       const next = { ...prev };
@@ -257,148 +281,230 @@ export default function BedDesigner() {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard unavailable (permissions/insecure context) — quietly skip.
+      // Clipboard unavailable (permissions/insecure context): quietly skip.
     }
   }
+
+  const sizeInput = (
+    label: string,
+    draft: string | null,
+    value: number,
+    setDraft: (v: string | null) => void,
+    setValue: (v: number) => void,
+  ) => (
+    <label className="flex-1">
+      <span className="block text-xs font-medium text-text-muted">{label} (ft)</span>
+      <input
+        type="number"
+        min={1}
+        max={20}
+        step={1}
+        value={draft ?? String(value)}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setDraft(raw);
+          const n = Number(raw);
+          if (raw !== "" && Number.isFinite(n) && n >= 1 && n <= 20) setValue(Math.round(n));
+        }}
+        onBlur={() => {
+          if (draft !== null) {
+            setValue(clampFt(Number(draft)));
+            setDraft(null);
+          }
+        }}
+        className="gg-input mt-1 py-2 tabular-nums"
+      />
+    </label>
+  );
 
   /* --- Render ------------------------------------------------------------ */
 
   return (
     <div>
-      <p className="text-sm text-soil-soft">
-        Size your raised bed, add plants, and see — to scale — how many will
-        comfortably fit.
+      <p className="text-sm text-text-muted">
+        Size your raised bed, pick plants that grow in your zone and get along,
+        and see to scale how many will comfortably fit.
       </p>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[20rem_1fr]">
-        {/* ---------------- Controls column ---------------- */}
-        <div className="flex flex-col gap-6">
-          {/* Bed size */}
-          <fieldset className="rounded-xl border border-line bg-cream-deep p-5">
-            <legend className="px-1 text-sm font-medium text-garden">
-              Bed size
-            </legend>
+      {/* Mobile order: size → bed → in-bed list → palette. On lg the controls
+          stack in the left column and the bed spans the right. */}
+      <div className="mt-6 grid gap-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr]">
+        {/* ---------------- Bed size ---------------- */}
+        <fieldset className="gg-card p-5 lg:col-start-1 lg:row-start-1">
+          <legend className="sr-only">Bed size</legend>
+          <p aria-hidden="true" className="font-display text-lg text-text">
+            Bed size
+          </p>
+          <div className="mt-2 flex items-end gap-3">
+            {sizeInput("Width", widthDraft, widthFt, setWidthDraft, setWidthFt)}
+            <span aria-hidden="true" className="pb-2.5 text-text-dim">
+              ×
+            </span>
+            {sizeInput("Length", lengthDraft, lengthFt, setLengthDraft, setLengthFt)}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {PRESETS.map((p) => {
+              const active = p.widthFt === widthFt && p.lengthFt === lengthFt;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setWidthFt(p.widthFt);
+                    setLengthFt(p.lengthFt);
+                    setWidthDraft(null);
+                    setLengthDraft(null);
+                  }}
+                  className={`gg-chip cursor-pointer transition-colors ${
+                    active
+                      ? "gg-glow-edge bg-surface-raised text-glow-soft"
+                      : "hover:border-leaf/50 hover:text-text"
+                  }`}
+                >
+                  {p.label} ft
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
 
-            <div className="mt-2 flex items-end gap-3">
-              <label className="flex-1">
-                <span className="block text-xs font-medium text-soil-soft">
-                  Width (ft)
+        {/* ---------------- Diagram column ---------------- */}
+        {/* #bed-print-area: printing this tab outputs just the plan (see
+            globals.css @media print) as a light, nursery-ready sheet. */}
+        <div
+          id="bed-print-area"
+          className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-3 lg:row-start-1"
+        >
+          {/* Print-only masthead + shopping list. */}
+          <div className="hidden print:block">
+            <h2 className="font-display text-2xl">Garden Grow: bed plan</h2>
+            <p className="text-sm">
+              {widthFt} × {lengthFt} ft bed{zone != null ? ` · Zone ${zone}` : ""}
+            </p>
+            <ul className="mt-2 text-sm">
+              {planRows.map((r) => (
+                <li key={r.plant.id}>
+                  {r.count}× {r.plant.name} (needs {r.spacingIn}&Prime;)
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <BedReadout
+            widthFt={widthFt}
+            lengthFt={lengthFt}
+            zone={zone}
+            layout={layout}
+            hasPlants={hasPlants}
+          />
+
+          {hasPlants ? (
+            <div className="gg-card px-5 py-3 print:hidden">
+              <div className="flex flex-wrap items-center gap-3">
+                <label htmlFor="season-scrubber" className="text-sm font-medium text-text">
+                  Season view
+                </label>
+                <span aria-hidden="true" className="text-sm">
+                  🌱
                 </span>
                 <input
-                  type="number"
-                  min={1}
-                  max={20}
+                  id="season-scrubber"
+                  type="range"
+                  min={0}
+                  max={seasonMax}
                   step={1}
-                  value={widthDraft ?? String(widthFt)}
+                  value={seasonDay ?? seasonMax}
                   onChange={(e) => {
-                    const raw = e.target.value;
-                    setWidthDraft(raw);
-                    const n = Number(raw);
-                    if (raw !== "" && Number.isFinite(n) && n >= 1 && n <= 20) {
-                      setWidthFt(Math.round(n));
-                    }
+                    const v = Number(e.target.value);
+                    setSeasonDay(v >= seasonMax ? null : v);
                   }}
-                  onBlur={() => {
-                    if (widthDraft !== null) {
-                      setWidthFt(clampFt(Number(widthDraft)));
-                      setWidthDraft(null);
-                    }
-                  }}
-                  className="mt-1 w-full rounded-lg border border-line bg-cream px-3 py-2 text-soil focus:border-leaf focus:outline-none focus:ring-2 focus:ring-sage-soft"
+                  className="min-w-0 flex-1 accent-glow"
+                  aria-valuetext={seasonDay === null ? "Full grown" : `Day ${seasonDay} of ${seasonMax}`}
                 />
-              </label>
-              <span
-                aria-hidden="true"
-                className="pb-2 text-soil-soft"
-              >
-                ×
-              </span>
-              <label className="flex-1">
-                <span className="block text-xs font-medium text-soil-soft">
-                  Length (ft)
+                <span aria-hidden="true" className="text-sm">
+                  🌻
                 </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  step={1}
-                  value={lengthDraft ?? String(lengthFt)}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    setLengthDraft(raw);
-                    const n = Number(raw);
-                    if (raw !== "" && Number.isFinite(n) && n >= 1 && n <= 20) {
-                      setLengthFt(Math.round(n));
-                    }
-                  }}
-                  onBlur={() => {
-                    if (lengthDraft !== null) {
-                      setLengthFt(clampFt(Number(lengthDraft)));
-                      setLengthDraft(null);
-                    }
-                  }}
-                  className="mt-1 w-full rounded-lg border border-line bg-cream px-3 py-2 text-soil focus:border-leaf focus:outline-none focus:ring-2 focus:ring-sage-soft"
-                />
-              </label>
-            </div>
-
-            <div className="mt-3 flex flex-wrap gap-2">
-              {PRESETS.map((p) => {
-                const active = p.widthFt === widthFt && p.lengthFt === lengthFt;
-                return (
-                  <button
-                    key={p.label}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setWidthFt(p.widthFt);
-                      setLengthFt(p.lengthFt);
-                      setWidthDraft(null);
-                      setLengthDraft(null);
-                    }}
-                    className={`rounded-full px-3 py-1 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft ${
-                      active
-                        ? "bg-garden text-cream"
-                        : "border border-sage text-garden hover:bg-sage-soft"
-                    }`}
-                  >
-                    {p.label} ft
-                  </button>
-                );
-              })}
-            </div>
-          </fieldset>
-
-          {/* Plants */}
-          <fieldset className="rounded-xl border border-line bg-cream-deep p-5">
-            <legend className="px-1 text-sm font-medium text-garden">
-              Plants
-            </legend>
-
-            {planRows.length === 0 ? (
-              <p className="mt-2 text-sm text-soil-soft">
-                No plants yet — add one below.
+              </div>
+              <p className="mt-1 text-xs text-text-muted" aria-live="polite">
+                {seasonDay === null
+                  ? `Full grown (day ${seasonMax}). Drag back to watch the season unfold.`
+                  : `Day ${seasonDay}: ${readyCount}/${layout.requested} plants ready to harvest (gold rings). Dashed rings show each full-grown footprint.`}
               </p>
-            ) : (
-              <ul className="mt-2 flex flex-col gap-2">
-                {planRows.map(({ plant, count, spacingIn }) => (
+            </div>
+          ) : null}
+
+          <BedDiagram
+            layout={layout}
+            seasonDay={seasonDay}
+            maturityById={maturityById}
+            foeStatus={foeStatus}
+            landscape={wide && lengthFt > widthFt}
+            empty={!hasPlants}
+          />
+          {hasPlants ? <Legend /> : null}
+          {hasPlants ? (
+            <BedHealth layout={layout} friendPairs={friendPairs} foes={foeStatus} />
+          ) : null}
+          {hasPlants ? (
+            <div className="flex flex-wrap gap-2 print:hidden">
+              <button type="button" onClick={copyShareLink} className="gg-btn-ghost py-2 text-sm">
+                {copied ? "✓ Link copied" : "🔗 Copy link to this plan"}
+              </button>
+              <button type="button" onClick={() => window.print()} className="gg-btn-ghost py-2 text-sm">
+                🖨️ Print plan
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {/* ---------------- In your bed ---------------- */}
+        <section
+          aria-labelledby="bed-plants-heading"
+          className="gg-card p-5 lg:col-start-1 lg:row-start-2"
+        >
+          <h2 id="bed-plants-heading" className="text-lg">
+            In your bed
+          </h2>
+          {planRows.length === 0 ? (
+            <p className="mt-2 text-sm text-text-muted">
+              Nothing planted yet. Tap a plant in the palette below to start.
+            </p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-2">
+              {planRows.map(({ plant, count, spacingIn }) => {
+                const foe = planIds.some((id) => id !== plant.id && areFoes(plant.id, id));
+                const friend = planIds.some((id) => id !== plant.id && areFriends(plant.id, id));
+                const over = layout.placements.filter((p) => p.plantId === plant.id && !p.fits).length;
+                return (
                   <li
                     key={plant.id}
-                    className="flex items-center gap-3 rounded-lg border border-line bg-cream px-3 py-2"
+                    className={`flex items-center gap-3 rounded-lg border bg-surface-sunken/80 px-3 py-2 ${
+                      foe ? "border-foe/50" : "border-border"
+                    }`}
                   >
-                    <span aria-hidden="true">
-                      <VeggieIcon
-                        emoji={plant.emoji}
-                        name={plant.name}
-                        size={26}
-                      />
+                    <span aria-hidden="true" className="inline-flex">
+                      <VeggieIcon emoji={plant.emoji} name={plant.name} size={26} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-soil">
-                        {plant.name}
+                      <span className="flex items-center gap-1.5 text-sm font-medium text-text">
+                        <span className="truncate">{plant.name}</span>
+                        {friend ? (
+                          <span className="text-xs text-friend" title="Has a good neighbor in the bed">
+                            ♥<span className="sr-only"> has a good neighbor</span>
+                          </span>
+                        ) : null}
+                        {foe ? (
+                          <span className="text-xs font-bold text-coleus-soft" title="Clashes with a bedmate">
+                            ✕<span className="sr-only"> clashes with a bedmate</span>
+                          </span>
+                        ) : null}
                       </span>
-                      <span className="block text-xs text-soil-soft">
-                        {spacingIn}&Prime; apart
+                      <span className="block text-xs text-text-dim">
+                        needs <span className="text-space">{spacingIn}&Prime;</span>
+                        {over > 0 ? (
+                          <span className="font-semibold text-space"> · {over} won&apos;t fit</span>
+                        ) : null}
                       </span>
                     </span>
                     <QtyStepper
@@ -408,155 +514,22 @@ export default function BedDesigner() {
                       onInc={() => bump(plant.id, +1)}
                     />
                   </li>
-                ))}
-              </ul>
-            )}
-
-            {/* Add-from-saved shortcut */}
-            {savedNotYetAdded.length > 0 ? (
-              <button
-                type="button"
-                onClick={addFromSaved}
-                className="mt-3 w-full rounded-lg border border-sage px-3 py-2 text-sm font-medium text-garden transition-colors hover:bg-sage-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
-              >
-                <span aria-hidden="true">＋ </span>
-                Add my {savedNotYetAdded.length} saved plant
-                {savedNotYetAdded.length === 1 ? "" : "s"}
-              </button>
-            ) : null}
-
-            {/* Picker: add any plant from the dataset */}
-            <div className="mt-3 flex gap-2">
-              <label className="sr-only" htmlFor="bed-plant-picker">
-                Add a plant
-              </label>
-              <select
-                id="bed-plant-picker"
-                value={pickId}
-                onChange={(e) => setPickId(e.target.value)}
-                disabled={addablePlants.length === 0}
-                className="min-w-0 flex-1 rounded-lg border border-line bg-cream px-3 py-2 text-sm text-soil focus:border-leaf focus:outline-none focus:ring-2 focus:ring-sage-soft disabled:opacity-50"
-              >
-                <option value="">
-                  {addablePlants.length === 0
-                    ? "All plants added"
-                    : "Add a plant…"}
-                </option>
-                {addablePlants.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => addPlant(pickId)}
-                disabled={!pickId}
-                className="rounded-lg bg-carrot px-4 py-2 text-sm font-medium text-soil transition-colors hover:bg-carrot-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft disabled:opacity-50"
-              >
-                Add
-              </button>
-            </div>
-          </fieldset>
-        </div>
-
-        {/* ---------------- Diagram column ---------------- */}
-        {/* #bed-print-area: printing this tab outputs just the plan (see
-            globals.css @media print) — a nursery-ready sheet. */}
-        <div id="bed-print-area" className="flex flex-col gap-4">
-          {hasPlants ? (
-            <>
-              {/* Print-only masthead + shopping list. */}
-              <div className="hidden print:block">
-                <h2 className="text-2xl font-display">
-                  🌱 Garden Grow — bed plan
-                </h2>
-                <ul className="mt-2 text-sm">
-                  {planRows.map((r) => (
-                    <li key={r.plant.id}>
-                      {r.count}× {r.plant.name} — {r.spacingIn}&Prime; apart
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <BedReadout
-                widthFt={widthFt}
-                lengthFt={lengthFt}
-                placed={layout.placed}
-                requested={layout.requested}
-                areaUsedPct={layout.areaUsedPct}
-                verdict={layout.verdict}
-                overflow={layout.overflow}
-              />
-              <div className="rounded-xl border border-line bg-cream-deep px-5 py-3 print:hidden">
-                <div className="flex flex-wrap items-center gap-3">
-                  <label
-                    htmlFor="season-scrubber"
-                    className="text-sm font-medium text-garden"
-                  >
-                    Season view
-                  </label>
-                  <span aria-hidden="true" className="text-sm">
-                    🌱
-                  </span>
-                  <input
-                    id="season-scrubber"
-                    type="range"
-                    min={0}
-                    max={seasonMax}
-                    step={1}
-                    value={seasonDay ?? seasonMax}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setSeasonDay(v >= seasonMax ? null : v);
-                    }}
-                    className="min-w-0 flex-1 accent-garden"
-                    aria-valuetext={
-                      seasonDay === null
-                        ? "Full grown"
-                        : `Day ${seasonDay} of ${seasonMax}`
-                    }
-                  />
-                  <span aria-hidden="true" className="text-sm">
-                    🌻
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-soil-soft" aria-live="polite">
-                  {seasonDay === null
-                    ? `Full grown (day ${seasonMax}) — drag back to watch the season unfold.`
-                    : `Day ${seasonDay} — ${readyCount}/${layout.requested} plants ready to harvest. Dashed rings show each plant's full-grown footprint.`}
-                </p>
-              </div>
-              <BedDiagram
-                layout={layout}
-                seasonDay={seasonDay}
-                maturityById={maturityById}
-              />
-              <Legend />
-              <FoeCallout foePairs={foePairs} />
-              <div className="flex flex-wrap gap-2 print:hidden">
-                <button
-                  type="button"
-                  onClick={copyShareLink}
-                  className="rounded-lg border border-sage px-4 py-2 text-sm font-medium text-garden transition-colors hover:bg-sage-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
-                >
-                  {copied ? "✓ Link copied" : "🔗 Copy link to this plan"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="rounded-lg border border-sage px-4 py-2 text-sm font-medium text-garden transition-colors hover:bg-sage-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
-                >
-                  🖨️ Print plan
-                </button>
-              </div>
-            </>
-          ) : (
-            <EmptyState
-              hasSaved={saved.length > 0}
-              onAddSaved={addFromSaved}
-            />
+                );
+              })}
+            </ul>
           )}
+        </section>
+
+        {/* ---------------- Plant palette ---------------- */}
+        <div className="lg:col-start-1 lg:row-start-3 lg:self-start">
+          <BedPlantPalette
+            qty={qty}
+            zone={zone}
+            wontFit={wontFit}
+            savedToAdd={savedNotYetAdded.length}
+            onAdd={(id) => bump(id, +1)}
+            onAddSaved={addFromSaved}
+          />
         </div>
       </div>
     </div>
@@ -564,44 +537,59 @@ export default function BedDesigner() {
 }
 
 /* ------------------------------------------------------------------------- *
- * Readout
+ * Readout (headline + space meter)
  * ------------------------------------------------------------------------- */
 
 function BedReadout({
   widthFt,
   lengthFt,
-  placed,
-  requested,
-  areaUsedPct,
-  verdict,
-  overflow,
+  zone,
+  layout,
+  hasPlants,
 }: {
   widthFt: number;
   lengthFt: number;
-  placed: number;
-  requested: number;
-  areaUsedPct: number;
-  verdict: BedVerdict;
-  overflow: number;
+  zone: number | null;
+  layout: BedLayout;
+  hasPlants: boolean;
 }) {
-  const copy = VERDICT_COPY[verdict];
+  const copy = VERDICT_COPY[layout.verdict];
+  const pct = Math.round(layout.areaUsedPct);
   return (
-    <div
-      className="rounded-xl border border-line bg-cream-deep p-5"
-      aria-live="polite"
-    >
-      <p className="text-sm text-soil-soft">
-        Your{" "}
-        <span className="font-medium text-soil">
-          {widthFt}×{lengthFt} ft
-        </span>{" "}
-        bed · {placed}/{requested} plants ·{" "}
-        {Math.round(areaUsedPct)}% full ·{" "}
-        <span className={`font-medium ${copy.tone}`}>{copy.label}</span>
+    <div className="gg-card p-5" aria-live="polite">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-muted">
+        <span className="font-medium text-text">
+          Your {widthFt} × {lengthFt} ft bed
+        </span>
+        {zone != null ? <span className="gg-chip px-2 py-0 text-xs text-leaf">Zone {zone}</span> : null}
+        {hasPlants ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>
+              {layout.placed}/{layout.requested} plants fit
+            </span>
+          </>
+        ) : null}
       </p>
-      <p className={`mt-1 font-display text-lg ${copy.tone}`}>
-        {copy.line(overflow)}
-      </p>
+      {hasPlants ? (
+        <>
+          <p className={`mt-1 font-display text-xl ${copy.tone}`}>{copy.line(layout.overflow)}</p>
+          <div className="mt-3 flex items-center gap-3">
+            <SpaceMeter pct={pct} overflow={layout.overflow} className="flex-1" />
+            <span
+              className={`whitespace-nowrap text-right text-xs font-semibold tabular-nums ${
+                layout.overflow > 0 || pct > 85 ? "text-space" : "text-text-muted"
+              }`}
+            >
+              {pct}% space used
+            </span>
+          </div>
+        </>
+      ) : (
+        <p className="mt-1 font-display text-xl text-glow-soft">
+          An empty bed, ready to plant.
+        </p>
+      )}
     </div>
   );
 }
@@ -625,25 +613,51 @@ function placementKey(p: { plantId: string; instance: number }): string {
   return `${p.plantId}-${p.instance}`;
 }
 
+/** Quadratic-curve path between two px points, bowed slightly sideways. */
+function arcPath(x1: number, y1: number, x2: number, y2: number): string {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const off = Math.min(24, len * 0.18);
+  const cx = (x1 + x2) / 2 - (dy / len) * off;
+  const cy = (y1 + y2) / 2 + (dx / len) * off;
+  return `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`;
+}
+
+/** Darker / lighter cedar for plank shading, derived from the token. */
+const CEDAR_DARK = "color-mix(in oklab, var(--color-cedar) 55%, var(--color-night))";
+const CEDAR_LIGHT = "color-mix(in oklab, var(--color-cedar) 80%, var(--color-mist))";
+
 function BedDiagram({
   layout,
   seasonDay,
   maturityById,
+  foeStatus,
+  landscape,
+  empty,
 }: {
-  layout: ReturnType<typeof layoutBed>;
+  layout: BedLayout;
   /** Null = mature view; a number = "day N" of the season simulation. */
   seasonDay: number | null;
   maturityById: Map<string, number>;
+  foeStatus: FoeStatus[];
+  /** Draw the bed's LENGTH across the screen (display transpose only). */
+  landscape: boolean;
+  empty: boolean;
 }) {
   const { bedWidthIn, bedLengthIn, placements } = layout;
 
-  // Hover (desktop) or tap (touch) focuses a plant: its circle highlights,
+  // Hover (desktop) or tap (touch) focuses a plant: its disc highlights,
   // companion threads draw to neighbors, and the inspector card fills in.
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const focus = placements.find((p) => placementKey(p) === focusKey) ?? null;
 
+  /** Engine coords (inches; x across width, y down length) → display inches. */
+  const disp = (xIn: number, yIn: number): [number, number] =>
+    landscape ? [yIn, xIn] : [xIn, yIn];
+
   /** Threads from the focused plant to the NEAREST instance of each related
-   *  species — nearest only, so a bed of qty-8 carrots isn't spaghetti. */
+   *  species (nearest only, so a bed of 8 carrots isn't spaghetti). */
   const threads = useMemo<Thread[]>(() => {
     if (!focus) return [];
     const best = new Map<string, { t: Thread; d2: number }>();
@@ -660,323 +674,412 @@ function BedDiagram({
       if (!cur || d2 < cur.d2) {
         best.set(q.plantId, {
           d2,
-          t: {
-            toKey: placementKey(q),
-            toPlantId: q.plantId,
-            kind,
-            x1: focus.xIn,
-            y1: focus.yIn,
-            x2: q.xIn,
-            y2: q.yIn,
-          },
+          t: { toKey: placementKey(q), toPlantId: q.plantId, kind, x1: focus.xIn, y1: focus.yIn, x2: q.xIn, y2: q.yIn },
         });
       }
     }
     return [...best.values()].map((v) => v.t);
   }, [focus, placements]);
 
-  // Compute a uniform px-per-inch scale that fits the bed inside the panel.
-  const scale = useMemo(() => {
-    const w = bedWidthIn > 0 ? bedWidthIn : 1;
-    const h = bedLengthIn > 0 ? bedLengthIn : 1;
-    return Math.min(DIAGRAM_MAX_W / w, DIAGRAM_MAX_H / h);
-  }, [bedWidthIn, bedLengthIn]);
+  /** Always-on foe links: closest in-bed instances of each foe pair. */
+  const foeLinks = useMemo(() => {
+    const out: { key: string; a: (typeof placements)[number]; b: (typeof placements)[number] }[] = [];
+    for (const { a, b } of foeStatus) {
+      let best: { a: (typeof placements)[number]; b: (typeof placements)[number]; d: number } | null = null;
+      for (const pa of placements) {
+        if (pa.plantId !== a || !pa.fits) continue;
+        for (const pb of placements) {
+          if (pb.plantId !== b || !pb.fits) continue;
+          const d = Math.hypot(pa.xIn - pb.xIn, pa.yIn - pb.yIn);
+          if (!best || d < best.d) best = { a: pa, b: pb, d };
+        }
+      }
+      if (best) out.push({ key: `${a}|${b}`, a: best.a, b: best.b });
+    }
+    return out;
+  }, [foeStatus, placements]);
 
-  const bedW = bedWidthIn * scale;
-  const bedH = bedLengthIn * scale;
-  const svgW = bedW + DIAGRAM_PAD * 2;
-  const svgH = bedH + DIAGRAM_PAD * 2;
+  const foeIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const { a, b } of foeStatus) {
+      s.add(a);
+      s.add(b);
+    }
+    return s;
+  }, [foeStatus]);
 
-  // Foot gridlines.
-  const widthFt = bedWidthIn / INCHES_PER_FOOT;
-  const lengthFt = bedLengthIn / INCHES_PER_FOOT;
-  const vLines: number[] = [];
-  for (let f = 1; f < widthFt; f++) vLines.push(f);
-  const hLines: number[] = [];
-  for (let f = 1; f < lengthFt; f++) hLines.push(f);
+  // Content extent along the bed's length includes overflow that spills past
+  // the end, so the spill zone is visible instead of clipped.
+  const contentLenIn = Math.max(
+    bedLengthIn,
+    ...placements.map((p) => p.yIn + p.diameterIn / 2 + 4),
+  );
+  const overflowing = contentLenIn > bedLengthIn + 4.01;
 
+  const [bedWIn, bedHIn] = disp(bedWidthIn, bedLengthIn);
+  const [contentWIn, contentHIn] = disp(bedWidthIn, contentLenIn);
+
+  // Uniform px-per-inch scale fitting the bed (plus any spill) in the panel.
+  const scale = Math.min(
+    DIAGRAM_MAX_W / Math.max(contentWIn, 1),
+    DIAGRAM_MAX_H / Math.max(contentHIn, 1),
+  );
+  const bedW = bedWIn * scale;
+  const bedH = bedHIn * scale;
+  const contentW = contentWIn * scale;
+  const contentH = contentHIn * scale;
+  const svgW = Math.max(bedW, contentW) + DIAGRAM_PAD * 2;
+  const svgH = Math.max(bedH, contentH) + DIAGRAM_PAD * 2 + (overflowing && !landscape ? 22 : 0);
+
+  // Foot gridlines (display axes).
   const ftPx = INCHES_PER_FOOT * scale;
+  const acrossFt = bedWIn / INCHES_PER_FOOT;
+  const downFt = bedHIn / INCHES_PER_FOOT;
+  const vLines: number[] = [];
+  for (let f = 1; f < acrossFt; f++) vLines.push(f);
+  const hLines: number[] = [];
+  for (let f = 1; f < downFt; f++) hLines.push(f);
 
   const targetKeys = new Set(threads.map((t) => t.toKey));
+  const px = (xIn: number, yIn: number) => {
+    const [x, y] = disp(xIn, yIn);
+    return [x * scale, y * scale] as const;
+  };
+
+  // Plank geometry: [x, y, w, h, vertical?]
+  const planks: [number, number, number, number, boolean][] = [
+    [-FRAME_PX, -FRAME_PX, FRAME_PX, bedH + FRAME_PX * 2, true],
+    [bedW, -FRAME_PX, FRAME_PX, bedH + FRAME_PX * 2, true],
+    [-FRAME_PX, -FRAME_PX, bedW + FRAME_PX * 2, FRAME_PX, false],
+    [-FRAME_PX, bedH, bedW + FRAME_PX * 2, FRAME_PX, false],
+  ];
 
   return (
     <div className="flex flex-col gap-3">
-      <BedInspector focus={focus} threads={threads} />
-      <div className="overflow-x-auto rounded-xl border border-line bg-cream-deep p-4">
-      <svg
-        viewBox={`0 0 ${svgW} ${svgH}`}
-        width="100%"
-        style={{ maxWidth: svgW, height: "auto", display: "block", margin: "0 auto" }}
-        role="img"
-        aria-label={`To-scale diagram of a ${widthFt} by ${lengthFt} foot bed with ${layout.placed} of ${layout.requested} plants placed.`}
-        onClick={() => setFocusKey(null)}
-      >
-        <defs>
-          {/* Tiled soil speckle — deterministic texture, no randomness. */}
-          <pattern
-            id="gg-soil"
-            patternUnits="userSpaceOnUse"
-            width={26}
-            height={26}
-          >
-            <rect width={26} height={26} fill="#7D5F45" />
-            <circle cx={5} cy={7} r={1.3} fill="#6A4F38" />
-            <circle cx={17} cy={4} r={1} fill="#93765B" />
-            <circle cx={21} cy={16} r={1.4} fill="#6A4F38" />
-            <circle cx={9} cy={20} r={1} fill="#93765B" />
-            <circle cx={14} cy={12} r={0.9} fill="#5E4632" />
-          </pattern>
-        </defs>
+      {empty ? null : <BedInspector focus={focus} threads={threads} />}
+      <div className="gg-bed-stage relative overflow-x-auto rounded-xl border border-border p-3 sm:p-4">
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          width="100%"
+          className="gg-bed-svg"
+          style={{ maxWidth: svgW, height: "auto", display: "block", margin: "0 auto" }}
+          role="img"
+          aria-label={
+            empty
+              ? `Empty ${formatFt(bedWidthIn / 12)} by ${formatFt(bedLengthIn / 12)} foot bed.`
+              : `To-scale diagram of a ${formatFt(bedWidthIn / 12)} by ${formatFt(bedLengthIn / 12)} foot bed with ${layout.placed} of ${layout.requested} plants placed${layout.overflow ? `; ${layout.overflow} won't fit` : ""}${foeStatus.length ? `; ${foeStatus.length} pair${foeStatus.length === 1 ? "" : "s"} to keep apart` : ""}.`
+          }
+          onClick={() => setFocusKey(null)}
+        >
+          <defs>
+            {/* Dark loam with a deterministic speckle (no randomness). */}
+            <pattern id="gg-soil" patternUnits="userSpaceOnUse" width={34} height={34}>
+              <rect width={34} height={34} style={{ fill: "color-mix(in oklab, var(--color-cedar) 14%, var(--color-night))" }} />
+              <circle cx={5} cy={7} r={1.4} className="fill-cedar" opacity={0.28} />
+              <circle cx={19} cy={4} r={0.9} className="fill-fern" opacity={0.16} />
+              <circle cx={27} cy={19} r={1.6} className="fill-night" opacity={0.8} />
+              <circle cx={11} cy={24} r={1.1} className="fill-cedar" opacity={0.22} />
+              <circle cx={17} cy={15} r={0.7} className="fill-mist" opacity={0.14} />
+              <circle cx={30} cy={30} r={1} className="fill-cedar" opacity={0.2} />
+              <circle cx={3} cy={30} r={0.6} className="fill-glow" opacity={0.22} />
+            </pattern>
+            <radialGradient id="gg-soil-vignette" cx="50%" cy="45%" r="75%">
+              <stop offset="55%" style={{ stopColor: "var(--color-night)", stopOpacity: 0 }} />
+              <stop offset="100%" style={{ stopColor: "var(--color-night)", stopOpacity: 0.75 }} />
+            </radialGradient>
+            <linearGradient id="gg-plank-h" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" style={{ stopColor: CEDAR_LIGHT }} />
+              <stop offset="55%" style={{ stopColor: "var(--color-cedar)" }} />
+              <stop offset="100%" style={{ stopColor: CEDAR_DARK }} />
+            </linearGradient>
+            <linearGradient id="gg-plank-v" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" style={{ stopColor: CEDAR_LIGHT }} />
+              <stop offset="55%" style={{ stopColor: "var(--color-cedar)" }} />
+              <stop offset="100%" style={{ stopColor: CEDAR_DARK }} />
+            </linearGradient>
+            {/* Plant disc: lit canopy center fading to deep forest. */}
+            <radialGradient id="gg-disc" cx="42%" cy="38%" r="70%">
+              <stop offset="0%" style={{ stopColor: "color-mix(in oklab, var(--color-leaf) 42%, var(--color-forest))" }} />
+              <stop offset="70%" style={{ stopColor: "var(--color-canopy)" }} />
+              <stop offset="100%" style={{ stopColor: "var(--color-forest)" }} />
+            </radialGradient>
+            <radialGradient id="gg-disc-over" cx="42%" cy="38%" r="70%">
+              <stop offset="0%" style={{ stopColor: "color-mix(in oklab, var(--color-marigold) 34%, var(--color-forest))" }} />
+              <stop offset="100%" style={{ stopColor: "color-mix(in oklab, var(--color-marigold) 12%, var(--color-night))" }} />
+            </radialGradient>
+            <filter id="gg-glow-f" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="3.2" result="b" />
+              <feMerge>
+                <feMergeNode in="b" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+            <filter id="gg-blur-f" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="2.2" />
+            </filter>
+          </defs>
 
-        <g transform={`translate(${DIAGRAM_PAD} ${DIAGRAM_PAD})`}>
-          {/* Wooden raised-bed frame — drawn OUTSIDE the soil rect so the
-              inner area stays exactly to scale. Side planks first, then the
-              top/bottom planks overlap them like real butt joints. */}
-          <g>
-            <rect
-              x={-FRAME_PX}
-              y={-FRAME_PX}
-              width={FRAME_PX}
-              height={bedH + FRAME_PX * 2}
-              rx={2.5}
-              fill="#A9805C"
-              stroke="#6E543C"
-              strokeWidth={1}
-            />
-            <rect
-              x={bedW}
-              y={-FRAME_PX}
-              width={FRAME_PX}
-              height={bedH + FRAME_PX * 2}
-              rx={2.5}
-              fill="#A9805C"
-              stroke="#6E543C"
-              strokeWidth={1}
-            />
-            <rect
-              x={-FRAME_PX}
-              y={-FRAME_PX}
-              width={bedW + FRAME_PX * 2}
-              height={FRAME_PX}
-              rx={2.5}
-              fill="#B98F6B"
-              stroke="#6E543C"
-              strokeWidth={1}
-            />
-            <rect
-              x={-FRAME_PX}
-              y={bedH}
-              width={bedW + FRAME_PX * 2}
-              height={FRAME_PX}
-              rx={2.5}
-              fill="#94704F"
-              stroke="#6E543C"
-              strokeWidth={1}
-            />
+          <g transform={`translate(${DIAGRAM_PAD} ${DIAGRAM_PAD})`}>
+            {/* Overflow spill zone: where plants that don't fit hang off the bed. */}
+            {overflowing ? (
+              <g className="gg-bed-spill">
+                <rect
+                  x={landscape ? bedW + FRAME_PX + 2 : -FRAME_PX}
+                  y={landscape ? -FRAME_PX : bedH + FRAME_PX + 2}
+                  width={landscape ? contentW - bedW : bedW + FRAME_PX * 2}
+                  height={landscape ? bedH + FRAME_PX * 2 : contentH - bedH}
+                  rx={10}
+                  className="fill-space/[0.07] stroke-space/70"
+                  strokeWidth={1.5}
+                  strokeDasharray="6 5"
+                />
+              </g>
+            ) : null}
+
+            {/* Soil (exactly to scale), then a vignette for depth. */}
+            <rect x={0} y={0} width={bedW} height={bedH} fill="url(#gg-soil)" className="gg-bed-soil" />
+            <rect x={0} y={0} width={bedW} height={bedH} fill="url(#gg-soil-vignette)" className="gg-bed-vignette" pointerEvents="none" />
+
+            {/* Foot grid: a soft blurred lime glow under a crisp hairline,
+                with glowing nodes on intersections (the inspo's light grid). */}
+            <g pointerEvents="none">
+              <g className="gg-bed-grid-glow" filter="url(#gg-blur-f)">
+                {vLines.map((f) => (
+                  <line key={`gv${f}`} x1={f * ftPx} y1={0} x2={f * ftPx} y2={bedH} className="stroke-glow" strokeWidth={3} opacity={0.22} />
+                ))}
+                {hLines.map((f) => (
+                  <line key={`gh${f}`} x1={0} y1={f * ftPx} x2={bedW} y2={f * ftPx} className="stroke-glow" strokeWidth={3} opacity={0.22} />
+                ))}
+              </g>
+              <g className="gg-bed-grid-line">
+                {vLines.map((f) => (
+                  <line key={`v${f}`} x1={f * ftPx} y1={0} x2={f * ftPx} y2={bedH} className="stroke-glow" strokeWidth={0.8} opacity={0.4} />
+                ))}
+                {hLines.map((f) => (
+                  <line key={`h${f}`} x1={0} y1={f * ftPx} x2={bedW} y2={f * ftPx} className="stroke-glow" strokeWidth={0.8} opacity={0.4} />
+                ))}
+              </g>
+              <g className="gg-bed-node" filter="url(#gg-glow-f)">
+                {vLines.flatMap((fx) =>
+                  hLines.map((fy) => (
+                    <circle key={`n${fx}-${fy}`} cx={fx * ftPx} cy={fy * ftPx} r={1.8} className="fill-glow-soft" opacity={0.85} />
+                  )),
+                )}
+              </g>
+            </g>
+
+            {/* Cedar frame, drawn OUTSIDE the soil so the inside stays to
+                scale. Wood-grain lines + darker corner posts. */}
+            <g className="gg-bed-frame">
+              {planks.map(([x, y, w, h, vert], i) => (
+                <g key={i}>
+                  <rect
+                    x={x}
+                    y={y}
+                    width={w}
+                    height={h}
+                    rx={3}
+                    fill={`url(#gg-plank-${vert ? "v" : "h"})`}
+                    className="gg-bed-plank"
+                    style={{ stroke: CEDAR_DARK }}
+                    strokeWidth={1}
+                  />
+                  {[0.32, 0.62].map((t) =>
+                    vert ? (
+                      <line key={t} x1={x + w * t} y1={y + 6} x2={x + w * t} y2={y + h - 6} className="gg-bed-grain stroke-night" strokeWidth={0.6} opacity={0.28} />
+                    ) : (
+                      <line key={t} x1={x + 6} y1={y + h * t} x2={x + w - 6} y2={y + h * t} className="gg-bed-grain stroke-night" strokeWidth={0.6} opacity={0.28} />
+                    ),
+                  )}
+                </g>
+              ))}
+              {[
+                [-FRAME_PX, -FRAME_PX],
+                [bedW, -FRAME_PX],
+                [-FRAME_PX, bedH],
+                [bedW, bedH],
+              ].map(([x, y]) => (
+                <rect key={`${x},${y}`} x={x} y={y} width={FRAME_PX} height={FRAME_PX} rx={2.5} className="gg-bed-post" style={{ fill: CEDAR_DARK }} />
+              ))}
+            </g>
+
+            {/* Always-on foe links: coleus dashes with a ✕ at the midpoint. */}
+            {foeLinks.map(({ key, a, b }) => {
+              const [x1, y1] = px(a.xIn, a.yIn);
+              const [x2, y2] = px(b.xIn, b.yIn);
+              const mx = (x1 + x2) / 2;
+              const my = (y1 + y2) / 2;
+              return (
+                <g key={key} className="gg-bed-foelink" opacity={focus ? 0.35 : 1} pointerEvents="none">
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} className="stroke-foe" strokeWidth={6} opacity={0.18} filter="url(#gg-blur-f)" />
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} className="stroke-coleus-soft" strokeWidth={2} strokeDasharray="7 6" strokeLinecap="round" />
+                  <circle cx={mx} cy={my} r={9} className="fill-night stroke-foe" strokeWidth={2} />
+                  <path d={`M ${mx - 3.5} ${my - 3.5} L ${mx + 3.5} ${my + 3.5} M ${mx + 3.5} ${my - 3.5} L ${mx - 3.5} ${my + 3.5}`} className="stroke-coleus-soft" strokeWidth={2} strokeLinecap="round" />
+                </g>
+              );
+            })}
+
+            {/* Plant footprints. Each spot's position lives in a CSS transform
+                so layout reflows GLIDE (.gg-bed-spot); content sprouts in on
+                mount (.gg-bed-pop, staggered). Stable keys = no re-pop. */}
+            {placements.map((p, i) => {
+              const [cx, cy] = px(p.xIn, p.yIn);
+              const r = (p.diameterIn / 2) * scale;
+              const plant = getPlantById(p.plantId);
+              const key = placementKey(p);
+              const isFocus = key === focusKey;
+              const isTarget = targetKeys.has(key);
+
+              // Season growth: sqrt eases fast early growth; floor keeps
+              // seedlings visible. Ready plants get a gold harvest ring.
+              const maturity = maturityById.get(p.plantId) ?? 60;
+              const growth =
+                seasonDay === null ? 1 : Math.max(0.12, Math.sqrt(Math.min(1, seasonDay / maturity)));
+              const drawnR = Math.max(4, r * growth);
+              const ready = seasonDay !== null && seasonDay >= maturity;
+              const iconSize = Math.max(8, Math.min(drawnR * 1.1, 60));
+              const hasFoe = foeIds.has(p.plantId) && p.fits;
+
+              const ring = isFocus
+                ? "stroke-glow-soft"
+                : ready
+                  ? "stroke-marigold"
+                  : p.fits
+                    ? "stroke-glow/75"
+                    : "stroke-space";
+              const ringW = isFocus || isTarget ? 3 : ready ? 3 : p.fits ? 1.5 : 2;
+
+              return (
+                <g
+                  key={key}
+                  className="gg-bed-spot"
+                  style={{ transform: `translate(${cx}px, ${cy}px)`, cursor: "pointer" }}
+                  onMouseEnter={() => setFocusKey(key)}
+                  onMouseLeave={() => setFocusKey((cur) => (cur === key ? null : cur))}
+                  onClick={(e) => {
+                    // Tap-to-inspect on touch; tap again (or the soil) to clear.
+                    e.stopPropagation();
+                    setFocusKey((cur) => (cur === key ? null : key));
+                  }}
+                >
+                  <title>
+                    {`${plant?.name ?? p.plantId}: needs ${p.diameterIn}″${p.fits ? "" : " (won't fit)"}${hasFoe ? " (has a foe in this bed)" : ""}`}
+                  </title>
+                  <g className="gg-bed-pop" style={{ animationDelay: `${Math.min(i * 45, 600)}ms` }}>
+                    {/* Ghost of the full-grown footprint while mid-season. */}
+                    {growth < 1 ? (
+                      <circle r={Math.max(r, 4)} fill="none" className="gg-bed-ghost stroke-mist" opacity={0.35} strokeWidth={1} strokeDasharray="3 5" />
+                    ) : null}
+                    {/* Soft outer halo: lime for fits, marigold for harvest-ready. */}
+                    {p.fits && drawnR > 6 ? (
+                      <circle
+                        className={`gg-bed-halo gg-bed-circle ${ready ? "stroke-marigold" : "stroke-glow"}`}
+                        r={drawnR}
+                        fill="none"
+                        strokeWidth={isFocus || isTarget ? 7 : 4}
+                        opacity={isFocus || isTarget ? 0.55 : ready ? 0.5 : 0.22}
+                        filter="url(#gg-blur-f)"
+                      />
+                    ) : null}
+                    <circle
+                      className={`gg-bed-disc gg-bed-circle ${p.fits ? "" : "is-over"} ${ring}`}
+                      r={drawnR}
+                      fill={p.fits ? "url(#gg-disc)" : "url(#gg-disc-over)"}
+                      fillOpacity={p.fits ? 0.96 : 0.8}
+                      strokeWidth={ringW}
+                      strokeDasharray={p.fits ? undefined : "5 4"}
+                    />
+                    {plant ? (
+                      <foreignObject
+                        x={-iconSize / 2}
+                        y={-iconSize / 2}
+                        width={iconSize}
+                        height={iconSize}
+                        style={{ overflow: "visible", pointerEvents: "none", opacity: p.fits ? 1 : 0.7 }}
+                      >
+                        <div style={{ width: iconSize, height: iconSize, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                          <VeggieIcon emoji={plant.emoji} name={plant.name} size={iconSize} />
+                        </div>
+                      </foreignObject>
+                    ) : null}
+                    {/* Foe flag on the disc rim (only when there's room to read it). */}
+                    {hasFoe && drawnR >= 12 ? (
+                      <g transform={`translate(${drawnR * 0.7} ${-drawnR * 0.7})`} className="gg-bed-foeflag">
+                        <circle r={6.5} className="fill-foe stroke-night" strokeWidth={1.5} />
+                        <path d="M -2.4 -2.4 L 2.4 2.4 M 2.4 -2.4 L -2.4 2.4" className="stroke-mist" strokeWidth={1.6} strokeLinecap="round" />
+                      </g>
+                    ) : null}
+                  </g>
+                </g>
+              );
+            })}
+
+            {/* Focus threads (above the discs so short hops stay visible): lime glowing arcs to friends, coleus dashes to foes. */}
+            {threads.map((t) => {
+              const [x1, y1] = px(t.x1, t.y1);
+              const [x2, y2] = px(t.x2, t.y2);
+              const friend = t.kind === "friend";
+              return (
+                <path
+                  key={t.toKey}
+                  className={`gg-bed-thread ${friend ? "stroke-friend" : "stroke-coleus-soft"}`}
+                  d={arcPath(x1, y1, x2, y2)}
+                  fill="none"
+                  strokeWidth={friend ? 2.5 : 2.5}
+                  strokeDasharray={friend ? undefined : "6 5"}
+                  strokeLinecap="round"
+                  filter={friend ? "url(#gg-glow-f)" : undefined}
+                  pointerEvents="none"
+                />
+              );
+            })}
+
+            {/* Spill label sits on top so discs can't hide it. */}
+            {overflowing ? (
+              <text
+                x={landscape ? bedW + FRAME_PX + 2 + (contentW - bedW) / 2 : bedW / 2}
+                y={landscape ? -FRAME_PX - 8 : contentH + FRAME_PX + 20}
+                textAnchor="middle"
+                fontSize={12}
+                fontWeight={700}
+                className="gg-bed-spill-label fill-space"
+              >
+                {`Won't fit · ${layout.overflow}`}
+              </text>
+            ) : null}
+
+            {empty ? (
+              <text x={bedW / 2} y={bedH / 2} textAnchor="middle" fontSize={14} className="fill-fern" opacity={0.8}>
+                Tap a plant in the palette to plant it here
+              </text>
+            ) : null}
           </g>
 
-          {/* Soil */}
-          <rect x={0} y={0} width={bedW} height={bedH} fill="url(#gg-soil)" />
-
-          {/* Foot gridlines — faint dibber lines pressed into the soil */}
-          {vLines.map((f) => (
-            <line
-              key={`v${f}`}
-              x1={f * ftPx}
-              y1={0}
-              x2={f * ftPx}
-              y2={bedH}
-              stroke="rgba(247, 244, 236, 0.28)"
-              strokeWidth={1}
-              strokeDasharray="2 6"
-            />
-          ))}
-          {hLines.map((f) => (
-            <line
-              key={`h${f}`}
-              x1={0}
-              y1={f * ftPx}
-              x2={bedW}
-              y2={f * ftPx}
-              stroke="rgba(247, 244, 236, 0.28)"
-              strokeWidth={1}
-              strokeDasharray="2 6"
-            />
-          ))}
-
-          {/* Companion threads from the focused plant: green arcs to friends,
-              rust dashed arcs to foes (nearest instance of each species). */}
-          {threads.map((t) => {
-            const x1 = t.x1 * scale;
-            const y1 = t.y1 * scale;
-            const x2 = t.x2 * scale;
-            const y2 = t.y2 * scale;
-            const dx = x2 - x1;
-            const dy = y2 - y1;
-            const len = Math.hypot(dx, dy) || 1;
-            const off = Math.min(24, len * 0.18);
-            const cxp = (x1 + x2) / 2 - (dy / len) * off;
-            const cyp = (y1 + y2) / 2 + (dx / len) * off;
-            return (
-              <path
-                key={t.toKey}
-                className="gg-bed-thread"
-                d={`M ${x1} ${y1} Q ${cxp} ${cyp} ${x2} ${y2}`}
-                fill="none"
-                stroke={t.kind === "friend" ? "#4A7C59" : "#C5713A"}
-                strokeWidth={2}
-                strokeDasharray={t.kind === "foe" ? "5 4" : undefined}
-                strokeLinecap="round"
-                opacity={0.9}
-                pointerEvents="none"
-              />
-            );
-          })}
-
-          {/* Plant footprints. Each spot's position lives in a CSS transform
-              so layout reflows GLIDE (transition on .gg-bed-spot); each spot's
-              content sprouts in on mount (.gg-bed-pop, staggered). Stable
-              plantId-instance keys mean existing plants never re-pop. */}
-          {placements.map((p, i) => {
-            const cx = p.xIn * scale;
-            const cy = p.yIn * scale;
-            const r = (p.diameterIn / 2) * scale;
-            const plant = getPlantById(p.plantId);
-            const key = placementKey(p);
-            const isFocus = key === focusKey;
-            const isTarget = targetKeys.has(key);
-
-            // Season growth: sqrt eases the fast early growth; floor keeps
-            // seedlings visible. Ready plants get a golden harvest ring.
-            const maturity = maturityById.get(p.plantId) ?? 60;
-            const growth =
-              seasonDay === null
-                ? 1
-                : Math.max(0.12, Math.sqrt(Math.min(1, seasonDay / maturity)));
-            const drawnR = Math.max(4, r * growth);
-            const ready = seasonDay !== null && seasonDay >= maturity;
-            // Icon roughly fills the (current) circle, readable when tiny.
-            const iconSize = Math.max(8, Math.min(drawnR * 1.5, 40));
-            return (
-              <g
-                key={key}
-                className="gg-bed-spot"
-                style={{
-                  transform: `translate(${cx}px, ${cy}px)`,
-                  cursor: "pointer",
-                }}
-                onMouseEnter={() => setFocusKey(key)}
-                onMouseLeave={() =>
-                  setFocusKey((cur) => (cur === key ? null : cur))
-                }
-                onClick={(e) => {
-                  // Tap-to-inspect on touch; tap again (or the soil) to clear.
-                  e.stopPropagation();
-                  setFocusKey((cur) => (cur === key ? null : key));
-                }}
-              >
-                {/* Native SVG tooltip: hover a circle to identify it. */}
-                <title>
-                  {`${plant?.name ?? p.plantId} — ${p.diameterIn}″ footprint${p.fits ? "" : " (no room)"}`}
-                </title>
-                <g
-                  className="gg-bed-pop"
-                  style={{ animationDelay: `${Math.min(i * 45, 600)}ms` }}
-                >
-                  {/* Ghost of the full-grown footprint while mid-season. */}
-                  {growth < 1 ? (
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={Math.max(r, 4)}
-                      fill="none"
-                      stroke="rgba(247, 244, 236, 0.45)"
-                      strokeWidth={1}
-                      strokeDasharray="3 5"
-                    />
-                  ) : null}
-                  <circle
-                    className="gg-bed-circle"
-                    cx={0}
-                    cy={0}
-                    r={drawnR}
-                    fill={p.fits ? "#D4E2CD" : "#F6D9C2"}
-                    fillOpacity={isFocus || isTarget ? 1 : 0.85}
-                    stroke={
-                      isFocus
-                        ? "#2F6B3D"
-                        : ready
-                          ? "#E08A4B"
-                          : p.fits
-                            ? "#4A7C59"
-                            : "#C5713A"
-                    }
-                    strokeWidth={isFocus || isTarget ? 3 : ready ? 2.5 : p.fits ? 1.5 : 2}
-                    strokeDasharray={p.fits ? undefined : "4 3"}
-                  />
-                  {plant ? (
-                    <foreignObject
-                      x={-iconSize / 2}
-                      y={-iconSize / 2}
-                      width={iconSize}
-                      height={iconSize}
-                      style={{ overflow: "visible", pointerEvents: "none" }}
-                    >
-                      <div
-                        style={{
-                          width: iconSize,
-                          height: iconSize,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <VeggieIcon
-                          emoji={plant.emoji}
-                          name={plant.name}
-                          size={iconSize}
-                        />
-                      </div>
-                    </foreignObject>
-                  ) : null}
-                </g>
-              </g>
-            );
-          })}
-        </g>
-
-        {/* Dimension labels */}
-        <text
-          x={DIAGRAM_PAD + bedW / 2}
-          y={16}
-          textAnchor="middle"
-          fontSize={13}
-          fill="#5A5147"
-          fontWeight={600}
-        >
-          {formatFt(widthFt)} ft
-        </text>
-        <text
-          x={14}
-          y={DIAGRAM_PAD + bedH / 2}
-          textAnchor="middle"
-          fontSize={13}
-          fill="#5A5147"
-          fontWeight={600}
-          transform={`rotate(-90 14 ${DIAGRAM_PAD + bedH / 2})`}
-        >
-          {formatFt(lengthFt)} ft
-        </text>
-      </svg>
+          {/* Dimension labels */}
+          <text x={DIAGRAM_PAD + bedW / 2} y={16} textAnchor="middle" fontSize={13} fontWeight={600} className="gg-bed-dim fill-fern">
+            {formatFt(acrossFt)} ft
+          </text>
+          <text
+            x={13}
+            y={DIAGRAM_PAD + bedH / 2}
+            textAnchor="middle"
+            fontSize={13}
+            fontWeight={600}
+            className="gg-bed-dim fill-fern"
+            transform={`rotate(-90 13 ${DIAGRAM_PAD + bedH / 2})`}
+          >
+            {formatFt(downFt)} ft
+          </text>
+        </svg>
       </div>
     </div>
   );
 }
 
 /**
- * BedInspector — the readout for the hovered/tapped plant: identity, footprint,
- * harvest time, and which bedmates it loves or clashes with. Fixed-position
- * card (not a floating tooltip) so it works identically for mouse and touch.
+ * BedInspector: the readout for the hovered/tapped plant (identity, footprint,
+ * harvest time, bedmates it loves or clashes with). A fixed card, not a
+ * floating tooltip, so it works identically for mouse and touch.
  */
 function BedInspector({
   focus,
@@ -989,17 +1092,15 @@ function BedInspector({
 
   if (!focus || !plant) {
     return (
-      <p className="rounded-lg border border-dashed border-line px-3 py-2 text-xs text-soil-soft print:hidden">
-        Hover or tap a plant in the bed to inspect it.
+      <p className="flex min-h-11 items-center rounded-lg border border-dashed border-border px-3 py-2 text-xs text-text-dim print:hidden">
+        Hover or tap a plant in the bed to see its neighbors.
       </p>
     );
   }
 
   const namesFor = (kind: "friend" | "foe") => [
     ...new Set(
-      threads
-        .filter((t) => t.kind === kind)
-        .map((t) => getPlantById(t.toPlantId)?.name ?? t.toPlantId),
+      threads.filter((t) => t.kind === kind).map((t) => getPlantById(t.toPlantId)?.name ?? t.toPlantId),
     ),
   ];
   const friendNames = namesFor("friend");
@@ -1007,76 +1108,57 @@ function BedInspector({
 
   return (
     <div
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-sage bg-cream px-3 py-2 text-xs text-soil print:hidden"
+      className="gg-glow-edge flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-surface-raised px-3 py-2 text-xs text-text print:hidden"
       aria-live="polite"
     >
-      <span className="inline-flex items-center gap-1.5 font-medium">
-        <VeggieIcon emoji={plant.emoji} name={plant.name} size={20} />
+      <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+        <VeggieIcon emoji={plant.emoji} name={plant.name} size={22} />
         {plant.name}
       </span>
-      <span className="text-soil-soft">{focus.diameterIn}&Prime; footprint</span>
-      <span className="text-soil-soft">harvest in {plant.growingDuration}</span>
+      <span className="text-text-muted">
+        needs <span className="text-space">{focus.diameterIn}&Prime;</span>
+      </span>
+      <span className="text-text-muted">harvest in {plant.growingDuration}</span>
       {friendNames.length > 0 ? (
-        <span className="text-leaf">♥ {friendNames.join(", ")}</span>
+        <span className="text-friend">♥ Good neighbor to {friendNames.join(", ")}</span>
       ) : null}
       {foeNames.length > 0 ? (
-        <span className="text-carrot-deep">⚡ {foeNames.join(", ")}</span>
+        <span className="font-semibold text-coleus-soft">✕ Keep apart from {foeNames.join(", ")}</span>
       ) : null}
-      {!focus.fits ? (
-        <span className="font-medium text-carrot-deep">no room in bed</span>
-      ) : null}
+      {!focus.fits ? <span className="font-semibold text-space">Won&apos;t fit in the bed</span> : null}
     </div>
   );
 }
 
 /* ------------------------------------------------------------------------- *
- * Legend, stepper, empty state
+ * Legend, stepper
  * ------------------------------------------------------------------------- */
 
 function Legend() {
+  const item = "inline-flex items-center gap-2";
   return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-soil-soft">
-      <span className="inline-flex items-center gap-2">
-        <span
-          aria-hidden="true"
-          className="inline-block h-3 w-3 rounded-full border-2 border-leaf bg-sage-soft"
-        />
-        Fits comfortably
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-text-muted">
+      <span className={item}>
+        <span aria-hidden="true" className="gg-bed-swatch-fit" />
+        Fits (its full footprint)
       </span>
-      <span className="inline-flex items-center gap-2">
-        <span
-          aria-hidden="true"
-          className="inline-block h-3 w-3 rounded-full border-2 border-dashed border-carrot-deep bg-carrot/30"
-        />
-        No room (overflow)
+      <span className={item}>
+        <span aria-hidden="true" className="gg-bed-swatch-friend" />
+        <span className="text-friend">Good neighbors</span> (glowing thread)
       </span>
-      <span>
-        Each circle = the room a plant needs (row spacing); foes sit apart.
-        Hover one: <span className="text-leaf">green threads</span> = friends,{" "}
-        <span className="text-carrot-deep">rust dashes</span> = foes.
+      <span className={item}>
+        <span aria-hidden="true" className="gg-bed-swatch-foe" />
+        <span className="text-coleus-soft">Keep apart</span> (rose dashes)
+      </span>
+      <span className={item}>
+        <span aria-hidden="true" className="gg-bed-swatch-space" />
+        <span className="text-space">Needs room</span> (won&apos;t fit)
+      </span>
+      <span className={item}>
+        <span aria-hidden="true" className="gg-bed-swatch-ready" />
+        Ready to harvest
       </span>
     </div>
-  );
-}
-
-/**
- * Names exactly WHICH foe pairs the layout engine kept apart, so the
- * separation isn't invisible magic in the diagram.
- */
-function FoeCallout({ foePairs }: { foePairs: [string, string][] }) {
-  if (foePairs.length === 0) return null;
-  const names = (id: string) => getPlantById(id)?.name ?? id;
-  return (
-    <p className="rounded-lg border border-sage bg-sage-soft px-3 py-2 text-xs text-garden">
-      <span aria-hidden="true">🚧 </span>
-      <span className="font-medium">Kept apart:</span>{" "}
-      {foePairs.map(([a, b], i) => (
-        <span key={`${a}|${b}`}>
-          {i > 0 ? " · " : ""}
-          {names(a)} ↔ {names(b)}
-        </span>
-      ))}
-    </p>
   );
 }
 
@@ -1091,65 +1173,20 @@ function QtyStepper({
   onDec: () => void;
   onInc: () => void;
 }) {
+  const btn =
+    "inline-flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface-raised/60 text-text-muted transition-colors hover:border-glow/60 hover:text-glow";
   return (
     <span className="inline-flex items-center gap-1">
-      <button
-        type="button"
-        onClick={onDec}
-        aria-label={`Remove one ${name}`}
-        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-sage text-garden transition-colors hover:bg-sage-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
-      >
-        <span aria-hidden="true" className="text-base leading-none">
-          −
-        </span>
+      <button type="button" onClick={onDec} aria-label={`Remove one ${name}`} className={btn}>
+        <span aria-hidden="true" className="text-base leading-none">−</span>
       </button>
-      <span
-        className="w-6 text-center text-sm font-medium tabular-nums text-soil"
-        aria-label={`${count} ${name}`}
-      >
+      <span className="w-6 text-center text-sm font-semibold tabular-nums text-text" aria-label={`${count} ${name}`}>
         {count}
       </span>
-      <button
-        type="button"
-        onClick={onInc}
-        aria-label={`Add one ${name}`}
-        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-sage text-garden transition-colors hover:bg-sage-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
-      >
-        <span aria-hidden="true" className="text-base leading-none">
-          ＋
-        </span>
+      <button type="button" onClick={onInc} aria-label={`Add one ${name}`} className={btn}>
+        <span aria-hidden="true" className="text-base leading-none">＋</span>
       </button>
     </span>
-  );
-}
-
-function EmptyState({
-  hasSaved,
-  onAddSaved,
-}: {
-  hasSaved: boolean;
-  onAddSaved: () => void;
-}) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center rounded-xl border border-line bg-cream-deep p-10 text-center">
-      <div className="text-5xl" aria-hidden="true">
-        📐
-      </div>
-      <h2 className="mt-4 text-2xl font-display">Design your bed</h2>
-      <p className="mx-auto mt-2 max-w-md text-soil-soft">
-        Add a few plants to see them laid out to scale in your bed. Start from
-        your saved garden, or pick any plant from the list.
-      </p>
-      {hasSaved ? (
-        <button
-          type="button"
-          onClick={onAddSaved}
-          className="mt-6 inline-block rounded-lg bg-carrot px-5 py-2.5 font-medium text-soil transition-colors hover:bg-carrot-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
-        >
-          Add my saved plants
-        </button>
-      ) : null}
-    </div>
   );
 }
 

@@ -88,23 +88,31 @@ export default function CompanionsPanel() {
 
   return (
     <div>
-      <p className="text-sm text-soil-soft">
-        Spot neighbors that won&apos;t get along, and add companions worth
-        planting.
+      <p className="text-sm text-text-muted">
+        See which plants to keep apart, and add good neighbors worth planting.
       </p>
 
-      {/* Subtle summary */}
-      <p className="mt-4 text-sm text-soil-soft" aria-live="polite">
-        {plantCount} plant{plantCount === 1 ? "" : "s"} in this bed
-        {" · "}
-        {conflictCount === 0
-          ? "no conflicts"
-          : `${conflictCount} conflict${conflictCount === 1 ? "" : "s"}`}
+      {/* Summary chips */}
+      <p className="mt-4 flex flex-wrap gap-2 text-sm" aria-live="polite">
+        <span className="gg-chip">
+          {plantCount} plant{plantCount === 1 ? "" : "s"} in this bed
+        </span>
+        {conflictCount === 0 ? (
+          <span className="gg-chip border-friend/40 text-friend">
+            <span aria-hidden="true" className="gg-bed-swatch-friend" />
+            Everyone gets along
+          </span>
+        ) : (
+          <span className="gg-chip border-foe/60 text-coleus-soft">
+            <span aria-hidden="true" className="gg-bed-swatch-foe" />
+            {conflictCount} pair{conflictCount === 1 ? "" : "s"} to keep apart
+          </span>
+        )}
       </p>
 
       {/* The bed */}
       <section className="mt-4" aria-labelledby="bed-heading">
-        <h2 id="bed-heading" className="text-2xl font-display">
+        <h2 id="bed-heading" className="text-2xl">
           Your bed
         </h2>
         <ul
@@ -121,16 +129,17 @@ export default function CompanionsPanel() {
 
       {/* Conflicts */}
       <section className="mt-10" aria-labelledby="conflicts-heading">
-        <h2 id="conflicts-heading" className="text-2xl font-display">
-          Bed harmony
+        <h2 id="conflicts-heading" className="flex items-center gap-3 text-2xl">
+          <span aria-hidden="true" className="gg-bed-swatch-foe" />
+          Keep apart
         </h2>
         {conflictCount === 0 ? (
-          <div className="mt-4 flex items-center gap-3 rounded-xl border border-sage bg-sage-soft px-5 py-4">
-            <span className="text-2xl" aria-hidden="true">
+          <div className="mt-4 flex items-center gap-3 rounded-xl border border-friend/35 bg-friend/[0.07] px-5 py-4">
+            <span className="gg-glow text-2xl" aria-hidden="true">
               ✓
             </span>
-            <p className="font-medium text-garden">
-              Everything here gets along.
+            <p className="font-medium text-glow-soft">
+              No clashes. Everything here gets along.
             </p>
           </div>
         ) : (
@@ -140,12 +149,15 @@ export default function CompanionsPanel() {
               return (
                 <li
                   key={`${a.id}-${b.id}`}
-                  className="flex items-start gap-3 rounded-xl border border-carrot/40 bg-carrot/10 px-5 py-4"
+                  className="flex items-start gap-3 rounded-xl border border-foe/60 bg-foe/[0.12] px-5 py-4 shadow-[0_0_22px_-8px_var(--color-foe)]"
                 >
-                  <span className="text-2xl" aria-hidden="true">
-                    ⚠️
+                  <span
+                    className="mt-0.5 inline-flex h-7 w-7 flex-none items-center justify-center rounded-full bg-foe font-bold text-mist"
+                    aria-hidden="true"
+                  >
+                    ✕
                   </span>
-                  <div className="text-soil">
+                  <div className="text-text">
                     <p>
                       <span aria-hidden="true">
                         <VeggieIcon emoji={a.emoji} name={a.name} size={22} />{" "}
@@ -155,10 +167,12 @@ export default function CompanionsPanel() {
                         <VeggieIcon emoji={b.emoji} name={b.name} size={22} />{" "}
                       </span>
                       <span className="font-medium">{b.name}</span>{" "}
-                      shouldn&apos;t share a bed.
+                      <span className="font-semibold text-coleus-soft">
+                        shouldn&apos;t share a bed.
+                      </span>
                     </p>
                     {why ? (
-                      <p className="mt-1 text-sm text-soil-soft">{why}</p>
+                      <p className="mt-1 text-sm text-text-muted">{why}</p>
                     ) : null}
                   </div>
                 </li>
@@ -170,11 +184,12 @@ export default function CompanionsPanel() {
 
       {/* Suggestions */}
       <section className="mt-10" aria-labelledby="suggestions-heading">
-        <h2 id="suggestions-heading" className="text-2xl font-display">
-          Good companions to add
+        <h2 id="suggestions-heading" className="flex items-center gap-3 text-2xl">
+          <span aria-hidden="true" className="gg-bed-swatch-friend" />
+          Good neighbors to add
         </h2>
         {suggestions.length === 0 ? (
-          <p className="mt-3 text-soil-soft">
+          <p className="mt-3 text-text-muted">
             No standout companions to suggest right now — your bed is already
             well matched.
           </p>
@@ -205,16 +220,16 @@ function BedChip({
   onRemove: () => void;
 }) {
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-sage bg-cream-deep py-1.5 pl-3 pr-1.5 text-sm">
+    <span className="inline-flex items-center gap-2 rounded-full border border-border bg-surface py-1.5 pl-3 pr-1.5 text-sm shadow-card">
       <span aria-hidden="true">
         <VeggieIcon emoji={plant.emoji} name={plant.name} size={22} />
       </span>
-      <span className="font-medium text-soil">{plant.name}</span>
+      <span className="font-medium text-text">{plant.name}</span>
       <button
         type="button"
         onClick={onRemove}
         aria-label={`Remove ${plant.name} from the bed`}
-        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-soil-soft transition-colors hover:bg-sage-soft hover:text-garden focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
+        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-text-dim transition-colors hover:bg-foe/20 hover:text-coleus-soft"
       >
         <span aria-hidden="true" className="text-base leading-none">
           ×
@@ -236,28 +251,31 @@ function SuggestionCard({
 }) {
   const why =
     friendNames.length > 0
-      ? `Pairs well with ${listNames(friendNames)}`
+      ? `Good neighbor to ${listNames(friendNames)}`
       : "A friendly all-round companion";
 
   return (
-    <div className="flex h-full flex-col rounded-xl border border-line bg-cream-deep p-5 shadow-sm">
+    <div className="gg-card flex h-full flex-col border-friend/30 p-5 transition-colors hover:border-friend/60">
       <div className="flex items-start justify-between gap-3">
-        <span aria-hidden="true">
-          <VeggieIcon emoji={plant.emoji} name={plant.name} size={44} />
+        <span aria-hidden="true" className="inline-flex rounded-full bg-friend/10 p-1.5 shadow-glow-sm">
+          <VeggieIcon emoji={plant.emoji} name={plant.name} size={40} />
         </span>
-        <span className="rounded-full bg-sage-soft px-3 py-1 text-xs font-medium text-garden">
+        <span className="gg-chip px-2.5 py-0.5 text-xs">
           {plant.category}
         </span>
       </div>
 
-      <h3 className="mt-3 text-xl text-garden">{plant.name}</h3>
-      <p className="mt-1 flex-1 text-sm text-soil-soft">{why}.</p>
+      <h3 className="mt-3 text-xl text-glow-soft">{plant.name}</h3>
+      <p className="mt-1 flex-1 text-sm text-friend">
+        <span aria-hidden="true">♥ </span>
+        {why}.
+      </p>
 
       <button
         type="button"
         onClick={onAdd}
         aria-label={`Add ${plant.name} to the bed`}
-        className="mt-4 inline-flex items-center justify-center gap-2 rounded-lg bg-carrot px-3 py-1.5 text-sm font-medium text-soil transition-colors hover:bg-carrot-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
+        className="gg-btn mt-4 px-3 py-1.5 text-sm"
       >
         <span aria-hidden="true">＋</span>
         Add to bed
@@ -269,18 +287,18 @@ function SuggestionCard({
 /** Friendly empty state — the bed is built from My Garden, so point there. */
 function EmptyBed() {
   return (
-    <div className="rounded-xl border border-line bg-cream-deep p-10 text-center">
+    <div className="gg-card p-10 text-center">
       <div className="text-5xl" aria-hidden="true">
         🪴
       </div>
-      <h2 className="mt-4 text-2xl font-display">Your bed is empty</h2>
-      <p className="mx-auto mt-2 max-w-md text-soil-soft">
+      <h2 className="mt-4 text-2xl">Your bed is empty</h2>
+      <p className="mx-auto mt-2 max-w-md text-text-muted">
         The companion planner builds from the plants in My Garden. Save a few
         crops and we&apos;ll help you arrange a bed that thrives together.
       </p>
       <Link
         href="/"
-        className="mt-6 inline-block rounded-lg bg-carrot px-5 py-2.5 font-medium text-soil no-underline transition-colors hover:bg-carrot-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
+        className="gg-btn mt-6"
       >
         Browse plants
       </Link>

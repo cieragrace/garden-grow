@@ -554,3 +554,188 @@
     transition: none;
   }
 }
+
+/* ==========================================================================
+   Bed Designer showpiece (components/BedDesigner.tsx, BedHealth, palette)
+   ========================================================================== */
+
+/* The diagram's stage: a deep well with a soft green light pool from above,
+   so the cedar bed reads as sitting in a dark greenhouse. */
+.gg-bed-stage {
+  background:
+    radial-gradient(70% 60% at 50% 30%, rgb(70 150 78 / 0.16), transparent 75%),
+    linear-gradient(180deg, var(--color-loam), var(--color-night));
+  box-shadow:
+    inset 0 1px 0 rgb(210 245 168 / 0.05),
+    inset 0 0 60px rgb(0 0 0 / 0.6),
+    var(--shadow-card);
+}
+
+/* Space-used meter: lime while roomy, warming to marigold as it fills. */
+.gg-bed-meter-track {
+  background: var(--color-loam);
+  box-shadow:
+    inset 0 1px 3px rgb(0 0 0 / 0.6),
+    0 0 0 1px var(--color-border);
+}
+.gg-bed-meter-fill {
+  background: linear-gradient(90deg, var(--color-leaf), var(--color-glow));
+  box-shadow: 0 0 12px -1px rgb(163 232 106 / 0.6);
+  transition: width 0.4s cubic-bezier(0.25, 0.8, 0.35, 1);
+}
+.gg-bed-meter-fill.is-warm {
+  background: linear-gradient(90deg, var(--color-glow), var(--color-marigold));
+}
+.gg-bed-meter-fill.is-hot {
+  background: linear-gradient(90deg, var(--color-marigold), color-mix(in oklab, var(--color-marigold) 70%, var(--color-coleus)));
+  box-shadow: 0 0 14px -1px rgb(242 163 58 / 0.7);
+}
+@media (prefers-reduced-motion: reduce) {
+  .gg-bed-meter-fill {
+    transition: none;
+  }
+}
+
+/* Legend / Bed health swatches: one per relationship, matching the diagram. */
+.gg-bed-swatch-fit,
+.gg-bed-swatch-friend,
+.gg-bed-swatch-foe,
+.gg-bed-swatch-space,
+.gg-bed-swatch-ready {
+  display: inline-block;
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 9999px;
+}
+.gg-bed-swatch-fit {
+  background: radial-gradient(circle at 40% 35%, color-mix(in oklab, var(--color-leaf) 45%, var(--color-forest)), var(--color-forest));
+  border: 1.5px solid var(--color-glow);
+  box-shadow: var(--shadow-glow-sm);
+}
+.gg-bed-swatch-friend {
+  height: 0.25rem;
+  width: 1.1rem;
+  background: var(--color-friend);
+  box-shadow: 0 0 8px 1px rgb(163 232 106 / 0.7);
+}
+.gg-bed-swatch-foe {
+  height: 0.25rem;
+  width: 1.1rem;
+  border-radius: 0;
+  background: repeating-linear-gradient(90deg, var(--color-coleus-soft) 0 5px, transparent 5px 8px);
+}
+.gg-bed-swatch-space {
+  border: 2px dashed var(--color-space);
+  background: rgb(242 163 58 / 0.15);
+}
+.gg-bed-swatch-ready {
+  border: 2.5px solid var(--color-marigold);
+  box-shadow: 0 0 8px -1px rgb(242 163 58 / 0.7);
+}
+
+/* Thin, dark scrollbar for the palette well. */
+.gg-bed-palette-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-moss-line) transparent;
+}
+
+/* Print: the plan becomes a readable LIGHT paper sheet. Ink is black, cards
+   are plain outlines, soil is white, glows drop away, and the diagram keeps
+   its meaning through stroke style (solid = fits, dashed = won't fit). */
+@media print {
+  #bed-print-area,
+  #bed-print-area * {
+    color: black !important;
+    text-shadow: none !important;
+  }
+  #bed-print-area .gg-card,
+  #bed-print-area .gg-bed-stage,
+  #bed-print-area .gg-bed-health > div > div {
+    background: white !important;
+    border-color: silver !important;
+    box-shadow: none !important;
+  }
+  #bed-print-area .gg-bed-meter-track {
+    background: gainsboro !important;
+    box-shadow: none !important;
+  }
+  #bed-print-area .gg-bed-meter-fill {
+    background: dimgray !important;
+    box-shadow: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .gg-bed-svg .gg-bed-soil {
+    fill: white !important;
+  }
+  .gg-bed-svg .gg-bed-vignette,
+  .gg-bed-svg .gg-bed-grid-glow,
+  .gg-bed-svg .gg-bed-node,
+  .gg-bed-svg .gg-bed-halo,
+  .gg-bed-svg .gg-bed-grain {
+    display: none;
+  }
+  .gg-bed-svg .gg-bed-grid-line line {
+    stroke: silver !important;
+    opacity: 1 !important;
+    stroke-dasharray: 2 4;
+  }
+  .gg-bed-svg .gg-bed-plank,
+  .gg-bed-svg .gg-bed-post {
+    fill: burlywood !important;
+    stroke: sienna !important;
+  }
+  .gg-bed-svg .gg-bed-disc {
+    fill: honeydew !important;
+    fill-opacity: 1 !important;
+    stroke: darkgreen !important;
+  }
+  .gg-bed-svg .gg-bed-disc.is-over {
+    fill: white !important;
+    stroke: darkorange !important;
+  }
+  .gg-bed-svg .gg-bed-spill rect {
+    fill: none !important;
+    stroke: darkorange !important;
+  }
+  .gg-bed-svg .gg-bed-foelink line,
+  .gg-bed-svg .gg-bed-foelink path {
+    stroke: firebrick !important;
+    filter: none;
+  }
+  .gg-bed-svg .gg-bed-foelink circle {
+    fill: white !important;
+    stroke: firebrick !important;
+  }
+  .gg-bed-svg .gg-bed-foeflag circle {
+    fill: firebrick !important;
+  }
+  .gg-bed-svg .gg-bed-dim,
+  .gg-bed-svg .gg-bed-spill-label {
+    fill: black !important;
+  }
+  .gg-bed-svg * {
+    filter: none !important;
+  }
+  #bed-print-area .gg-bed-swatch-friend {
+    background: darkgreen !important;
+    box-shadow: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  #bed-print-area .gg-bed-swatch-foe {
+    background: repeating-linear-gradient(90deg, firebrick 0 5px, transparent 5px 8px) !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  #bed-print-area .gg-bed-swatch-fit {
+    background: honeydew !important;
+    border-color: darkgreen !important;
+    box-shadow: none !important;
+  }
+  #bed-print-area .gg-card,
+  #bed-print-area .gg-bed-health > div > div {
+    break-inside: avoid;
+  }
+}

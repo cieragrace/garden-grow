@@ -18,7 +18,7 @@ function resolve(ids: string[]): Plant[] {
 
 interface CompanionListProps {
   heading: string;
-  emoji: string;
+  kind: "friend" | "foe";
   describedBy: string;
   emptyText: string;
   companions: Plant[];
@@ -29,24 +29,31 @@ interface CompanionListProps {
 
 function CompanionList({
   heading,
-  emoji,
+  kind,
   describedBy,
   emptyText,
   companions,
   zone,
   sourceId,
 }: CompanionListProps) {
+  const friend = kind === "friend";
   return (
-    <div className="rounded-xl border border-line bg-cream-deep p-4">
+    <div
+      className={`rounded-xl border p-4 ${
+        friend
+          ? "border-friend/35 bg-friend/[0.06]"
+          : "border-foe/55 bg-foe/[0.1]"
+      }`}
+    >
       <h3
         id={describedBy}
-        className="flex items-center gap-2 text-lg font-display"
+        className={`flex items-center gap-2 text-lg ${friend ? "text-friend" : "text-coleus-soft"}`}
       >
-        <span aria-hidden="true">{emoji}</span>
+        <span aria-hidden="true" className={friend ? "gg-bed-swatch-friend" : "gg-bed-swatch-foe"} />
         {heading}
       </h3>
       {companions.length === 0 ? (
-        <p className="mt-3 text-sm text-soil-soft">{emptyText}</p>
+        <p className="mt-3 text-sm text-text-muted">{emptyText}</p>
       ) : (
         <ul
           aria-labelledby={describedBy}
@@ -63,7 +70,11 @@ function CompanionList({
                 <Link
                   href={href}
                   title={why ?? undefined}
-                  className="flex items-center gap-1.5 rounded-full border border-sage bg-cream px-3 py-1.5 text-sm text-garden no-underline transition-colors hover:bg-sage-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
+                  className={`flex items-center gap-1.5 rounded-full border bg-surface-sunken px-3 py-1.5 text-sm no-underline transition-colors hover:bg-surface-raised ${
+                    friend
+                      ? "border-friend/40 text-text hover:border-friend/70"
+                      : "border-foe/50 text-text hover:border-foe/80"
+                  }`}
                 >
                   <span aria-hidden="true">
                     <VeggieIcon emoji={c.emoji} name={c.name} size={22} />
@@ -90,17 +101,16 @@ export default function Companions({ plant, zone }: CompanionsProps) {
 
   return (
     <section className="mt-8" aria-labelledby="companions-heading">
-      <h2 id="companions-heading" className="text-2xl font-display">
+      <h2 id="companions-heading" className="text-2xl">
         Companion planting
       </h2>
-      <p className="mt-1 text-sm text-soil-soft">
-        Good neighbours help {plant.name} thrive — others are best kept at a
-        distance.
+      <p className="mt-1 text-sm text-text-muted">
+        Good neighbors help {plant.name} thrive. Others are best kept apart.
       </p>
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <CompanionList
-          heading="Plant near"
-          emoji="🟢"
+          heading="Good neighbors"
+          kind="friend"
           describedBy="companions-friends-heading"
           emptyText={`No standout friends recorded for ${plant.name} — it plays well with most things.`}
           companions={friends}
@@ -109,7 +119,7 @@ export default function Companions({ plant, zone }: CompanionsProps) {
         />
         <CompanionList
           heading="Keep apart"
-          emoji="🔴"
+          kind="foe"
           describedBy="companions-foes-heading"
           emptyText={`No known foes for ${plant.name} — plant it wherever you like.`}
           companions={foes}
