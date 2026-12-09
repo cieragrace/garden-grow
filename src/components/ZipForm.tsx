@@ -42,14 +42,14 @@ export default function ZipForm({
       className={
         isInline
           ? "flex flex-col gap-2 sm:flex-row sm:items-end"
-          : "flex w-full max-w-md flex-col gap-3"
+          : "gg-card flex w-full max-w-md flex-col gap-3 p-5 text-left sm:p-6"
       }
       noValidate
     >
       <div className={isInline ? "flex-1" : ""}>
         <label
           htmlFor={inputId}
-          className="block text-sm font-medium text-soil"
+          className="block text-sm font-medium text-mist"
         >
           Your ZIP code
         </label>
@@ -71,16 +71,18 @@ export default function ZipForm({
           aria-describedby={
             error ? `${inputId}-error` : `${inputId}-hint`
           }
-          className="mt-1 w-full rounded-lg border border-line bg-cream px-3 py-2.5 text-soil placeholder:text-soil-soft focus:border-leaf focus:outline-none focus:ring-2 focus:ring-sage-soft"
+          className={`gg-input mt-1.5 ${
+            isInline ? "" : "py-3 text-lg tracking-[0.2em] placeholder:tracking-normal"
+          } ${error ? "border-coleus/70" : ""}`}
         />
-        <p id={`${inputId}-hint`} className="mt-1 text-xs text-soil-soft">
+        <p id={`${inputId}-hint`} className="mt-1.5 text-xs text-fern">
           5 digits — we&apos;ll find your USDA hardiness zone.
         </p>
         {error ? (
           <p
             id={`${inputId}-error`}
             role="alert"
-            className="mt-1 min-h-[1rem] text-xs font-medium text-carrot-deep"
+            className="mt-1 min-h-[1rem] text-xs font-medium text-coleus-soft"
           >
             {error}
           </p>
@@ -93,7 +95,7 @@ export default function ZipForm({
       <button
         type="submit"
         aria-disabled={!valid}
-        className="rounded-lg bg-carrot px-5 py-2.5 font-medium text-soil transition-colors hover:bg-carrot-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft aria-disabled:cursor-not-allowed aria-disabled:bg-sage aria-disabled:text-cream"
+        className={`gg-btn ${isInline ? "" : "py-3 text-base"}`}
       >
         {ctaLabel}
       </button>
