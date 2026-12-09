@@ -595,8 +595,13 @@
     r 0.25s ease-out,
     stroke 0.25s ease-out;
 }
+/* Time-lapse drives the radius every frame: easing `r` on top would lag. */
+.gg-bed-stage.is-playing .gg-bed-circle {
+  transition: stroke 0.25s ease-out;
+}
 @media (prefers-reduced-motion: reduce) {
-  .gg-bed-circle {
+  .gg-bed-circle,
+  .gg-bed-stage.is-playing .gg-bed-circle {
     transition: none;
   }
 }

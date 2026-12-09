@@ -20,7 +20,8 @@
  * CSS variables). `.gg-bed-*` print rules turn it into a light paper sheet.
  */
 
-import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import {
   layoutBed,
@@ -59,6 +60,13 @@ const DIAGRAM_PAD = 38; // room for dimension labels + frame around the bed
 const FRAME_PX = 14;
 /** Clear px gap between the bed frame and the "won't fit" spill shelf. */
 const SPILL_GAP_PX = FRAME_PX + 12;
+
+/** Season time-lapse: one full run takes this long whatever the season length. */
+const TIMELAPSE_MS = 7000;
+/** Beat held on the last day (everything harvest-ready) before settling. */
+const TIMELAPSE_HOLD_MS = 900;
+/** prefers-reduced-motion: the season steps in this many discrete jumps. */
+const TIMELAPSE_REDUCED_STAGES = 5;
 
 /** Verdict → tone + friendly copy. */
 const VERDICT_COPY: Record<
@@ -198,7 +206,15 @@ export default function BedDesigner() {
 
   // Season view: null = mature footprint (the spacing-planning view). A number
   // = "day N of the season": circles shrink toward seedlings and regrow.
+  // While the time-lapse plays this is fractional (smooth growth per frame).
   const [seasonDay, setSeasonDay] = useState<number | null>(null);
+  // Time-lapse: we remember WHICH layout is playing, so any plan change (plants
+  // or bed size → new layout object) stops playback with no extra bookkeeping.
+  const [playLayout, setPlayLayout] = useState<BedLayout | null>(null);
+  const [timelapseDone, setTimelapseDone] = useState(false);
+  // Coarse screen-reader status (start / pause / end only, never per frame).
+  const [seasonStatus, setSeasonStatus] = useState("");
+  const playFromRef = useRef(0);
 
   // Free-typing drafts for the size inputs: the committed feet update live
   // whenever the draft parses in-range; clamping happens only on blur.
@@ -288,6 +304,69 @@ export default function BedDesigner() {
     }
     return n;
   }, [seasonDay, planRows, maturityById]);
+  /** Whole day for the slider + caption (playback state is fractional). */
+  const shownDay = seasonDay === null ? null : Math.min(Math.round(seasonDay), seasonMax);
+
+  /* --- Season time-lapse ------------------------------------------------- */
+
+  const playing = playLayout !== null && playLayout === layout;
+
+  // Drives seasonDay from wall-clock time (not frame count) so a run always
+  // lasts TIMELAPSE_MS. Cleanup cancels the frame + the end-of-run hold, which
+  // covers pause, scrubbing, plan changes and unmount alike.
+  useEffect(() => {
+    if (!playing) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const t0 = performance.now() - (playFromRef.current / seasonMax) * TIMELAPSE_MS;
+    let raf = 0;
+    let hold = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - t0) / TIMELAPSE_MS);
+      if (t >= 1) {
+        // Last day: everything is harvest-ready. Hold a beat, then settle on
+        // the full-grown planning view (also what a print afterwards shows).
+        setSeasonDay(seasonMax);
+        hold = window.setTimeout(() => {
+          setSeasonDay(null);
+          setPlayLayout(null);
+          setTimelapseDone(true);
+          setSeasonStatus(`Season time-lapse finished. Full grown on day ${seasonMax}.`);
+        }, TIMELAPSE_HOLD_MS);
+        return;
+      }
+      const eased = reduced
+        ? Math.floor(t * TIMELAPSE_REDUCED_STAGES) / TIMELAPSE_REDUCED_STAGES
+        : t;
+      setSeasonDay(eased * seasonMax);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(hold);
+    };
+  }, [playing, seasonMax]);
+
+  /** Stop playback where it is, snapping to a whole day for the scrubber. */
+  function stopTimelapse() {
+    setPlayLayout(null);
+    setSeasonDay((d) => (d === null ? null : Math.round(d)));
+  }
+
+  function toggleTimelapse() {
+    if (playing) {
+      stopTimelapse();
+      setSeasonStatus(`Season time-lapse paused on day ${shownDay ?? seasonMax}.`);
+      return;
+    }
+    // Resume from a mid-season spot; otherwise start from seed.
+    const from = seasonDay !== null && seasonDay < seasonMax ? Math.min(seasonDay, seasonMax) : 0;
+    playFromRef.current = from;
+    setSeasonDay(from);
+    setTimelapseDone(false);
+    setPlayLayout(layout);
+    setSeasonStatus("Season time-lapse playing.");
+  }
 
   /* --- Mutators ---------------------------------------------------------- */
 
@@ -446,35 +525,54 @@ export default function BedDesigner() {
 
           {hasPlants ? (
             <div className="gg-card px-5 py-3 print:hidden">
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <label htmlFor="season-scrubber" className="text-sm font-medium text-text">
                   Season view
                 </label>
-                <span aria-hidden="true" className="text-sm">
-                  🌱
-                </span>
-                <input
-                  id="season-scrubber"
-                  type="range"
-                  min={0}
-                  max={seasonMax}
-                  step={1}
-                  value={seasonDay ?? seasonMax}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    setSeasonDay(v >= seasonMax ? null : v);
-                  }}
-                  className="min-w-0 flex-1 accent-glow"
-                  aria-valuetext={seasonDay === null ? "Full grown" : `Day ${seasonDay} of ${seasonMax}`}
-                />
-                <span aria-hidden="true" className="text-sm">
-                  🌻
-                </span>
+                <button
+                  type="button"
+                  onClick={toggleTimelapse}
+                  className="gg-btn ml-auto min-w-[9.5rem] px-4 py-2 text-sm sm:order-last sm:ml-0"
+                >
+                  {playing ? "❚❚ Pause" : timelapseDone && seasonDay === null ? "↻ Replay" : "▶ Play season"}
+                </button>
+                <div className="flex min-w-48 flex-1 basis-full items-center gap-3 sm:basis-0">
+                  <span aria-hidden="true" className="text-sm">
+                    🌱
+                  </span>
+                  <input
+                    id="season-scrubber"
+                    type="range"
+                    min={0}
+                    max={seasonMax}
+                    step={1}
+                    value={shownDay ?? seasonMax}
+                    onChange={(e) => {
+                      // Grabbing the scrubber takes over from the time-lapse.
+                      const v = Number(e.target.value);
+                      setPlayLayout(null);
+                      setSeasonStatus("");
+                      setSeasonDay(v >= seasonMax ? null : v);
+                    }}
+                    className="min-w-0 flex-1 accent-glow"
+                    aria-valuetext={shownDay === null ? "Full grown" : `Day ${shownDay} of ${seasonMax}`}
+                  />
+                  <span aria-hidden="true" className="text-sm">
+                    🌻
+                  </span>
+                </div>
               </div>
-              <p className="mt-1 text-xs text-text-muted" aria-live="polite">
-                {seasonDay === null
-                  ? `Full grown (day ${seasonMax}). Drag back to watch the season unfold.`
-                  : `Day ${seasonDay}: ${readyCount}/${layout.requested} plants ready to harvest (gold rings). Dashed rings show each full-grown footprint.`}
+              {/* Updates every day of playback, so it is NOT a live region:
+                  the scrubber announces itself via aria-valuetext, and the
+                  time-lapse announces start / pause / end below. */}
+              <p className="mt-1 text-xs tabular-nums text-text-muted">
+                {shownDay === null
+                  ? `Full grown (day ${seasonMax}). Press play or drag back to watch the season unfold.`
+                  : `Day ${shownDay}: ${readyCount}/${layout.requested} plants ready to harvest (gold rings). Dashed rings show each full-grown footprint.`}
+              </p>
+              <p className="sr-only" role="status" aria-live="polite">
+                {/* A plan change stops playback silently: drop the stale "playing". */}
+                {playLayout !== null && !playing ? "" : seasonStatus}
               </p>
             </div>
           ) : null}
@@ -482,6 +580,7 @@ export default function BedDesigner() {
           <BedDiagram
             layout={layout}
             seasonDay={seasonDay}
+            playing={playing}
             maturityById={maturityById}
             foeStatus={foeStatus}
             landscape={wide && lengthFt > widthFt}
@@ -496,7 +595,22 @@ export default function BedDesigner() {
               <button type="button" onClick={copyShareLink} className="gg-btn-ghost py-2 text-sm">
                 {copied ? "✓ Link copied" : "🔗 Copy link to this plan"}
               </button>
-              <button type="button" onClick={() => window.print()} className="gg-btn-ghost py-2 text-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  // Never print a moving frame: a running time-lapse settles
+                  // on full grown first (a manual scrub position is kept).
+                  if (playing) {
+                    flushSync(() => {
+                      setPlayLayout(null);
+                      setSeasonDay(null);
+                      setSeasonStatus("");
+                    });
+                  }
+                  window.print();
+                }}
+                className="gg-btn-ghost py-2 text-sm"
+              >
                 🖨️ Print plan
               </button>
             </div>
@@ -676,6 +790,7 @@ const CEDAR_LIGHT = "color-mix(in oklab, var(--color-cedar) 80%, var(--color-mis
 function BedDiagram({
   layout,
   seasonDay,
+  playing,
   maturityById,
   foeStatus,
   landscape,
@@ -684,6 +799,8 @@ function BedDiagram({
   layout: BedLayout;
   /** Null = mature view; a number = "day N" of the season simulation. */
   seasonDay: number | null;
+  /** Time-lapse running: radii are driven per frame, so CSS easing is off. */
+  playing: boolean;
   maturityById: Map<string, number>;
   foeStatus: FoeStatus[];
   /** Draw the bed's LENGTH across the screen (display transpose only). */
@@ -812,7 +929,11 @@ function BedDiagram({
   return (
     <div className="flex flex-col gap-3">
       {empty ? null : <BedInspector focus={focus} threads={threads} />}
-      <div className="gg-bed-stage relative overflow-x-auto rounded-xl border border-border p-3 sm:p-4">
+      <div
+        className={`gg-bed-stage relative overflow-x-auto rounded-xl border border-border p-3 sm:p-4 ${
+          playing ? "is-playing" : ""
+        }`}
+      >
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
           width="100%"
