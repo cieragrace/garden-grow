@@ -40,10 +40,11 @@ function useMounted(): boolean {
 
 type TabId = "plants" | "companions" | "bed";
 
-const TABS: { id: TabId; label: string }[] = [
-  { id: "plants", label: "My Plants" },
-  { id: "companions", label: "Companions" },
-  { id: "bed", label: "Bed Layout" },
+/** Ordered as the planning path: collect → check neighbors → lay out. */
+const TABS: { id: TabId; label: string; hint: string }[] = [
+  { id: "plants", label: "My Plants", hint: "Collect" },
+  { id: "companions", label: "Companions", hint: "Check neighbors" },
+  { id: "bed", label: "Bed Layout", hint: "Lay it out" },
 ];
 
 function normalizeTab(value: string | null): TabId {
@@ -122,39 +123,54 @@ function HubInner() {
   );
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:px-6 sm:pt-10">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           {mounted && lastZone !== null ? (
             <Link
               href={`/results/${lastZone.zip}`}
-              className="inline-flex items-center gap-1 text-sm font-medium text-soil-soft no-underline transition-colors hover:text-garden focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
+              className="gg-chip no-underline transition-colors hover:border-glow/50 hover:text-glow-soft"
             >
-              ← Plants you can grow
+              <span aria-hidden="true">←</span>
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-glow shadow-glow-sm"
+              />
+              Zone {lastZone.zone} plants
+              <span className="text-text-dim">· {lastZone.zip}</span>
             </Link>
           ) : null}
-          <h1 className="mt-1 text-4xl font-display md:text-5xl">My Garden</h1>
-          <p className="mt-2 text-soil-soft">
-            Save crops, check companions, and design your bed — all in one place.
+          <h1 className="mt-3 text-4xl md:text-5xl">
+            My <span className="text-glow-soft">Garden</span>
+          </h1>
+          <p className="mt-2 max-w-lg text-text-muted">
+            Collect crops, check who makes good neighbors, then lay out your
+            bed to scale.
           </p>
         </div>
         {mounted ? (
           <span
-            className="inline-flex items-center gap-2 rounded-full bg-sage-soft px-4 py-1.5 text-sm font-medium text-garden"
+            className="gg-chip border-glow/40 px-4 py-1.5 text-sm text-glow-soft max-sm:hidden"
             aria-label={`${count} plant${count === 1 ? "" : "s"} saved`}
           >
-            <span aria-hidden="true">🌱</span>
-            {count} saved
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 rounded-full bg-glow shadow-glow-sm"
+            />
+            <span className="font-display text-base font-semibold tabular-nums">
+              {count}
+            </span>
+            saved
           </span>
         ) : null}
       </header>
 
-      {/* Tabs */}
+      {/* Tabs: a dark glass segmented track; the active tab is lit from below. */}
       <div
         role="tablist"
         aria-label="Garden planning views"
         onKeyDown={onKeyDown}
-        className="mt-8 flex gap-1 border-b border-line"
+        className="gg-glass mt-8 grid grid-cols-3 gap-1 rounded-2xl border border-border p-1.5 shadow-card"
       >
         {TABS.map((tab, i) => {
           const selected = tab.id === active;
@@ -171,13 +187,40 @@ function HubInner() {
               aria-controls={`panel-${tab.id}`}
               tabIndex={selected ? 0 : -1}
               onClick={() => selectTab(tab.id)}
-              className={`-mb-px rounded-t-lg border-b-2 px-4 py-2.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft ${
+              className={`group relative flex flex-col items-center gap-0.5 overflow-hidden rounded-xl px-2 py-2.5 text-center transition-[background-color,color,box-shadow] duration-200 sm:flex-row sm:justify-center sm:gap-2.5 sm:px-4 ${
                 selected
-                  ? "border-garden text-garden"
-                  : "border-transparent text-soil-soft hover:text-garden"
+                  ? "bg-canopy text-glow-soft shadow-[inset_0_1px_0_color-mix(in_oklab,var(--color-glow-soft)_12%,transparent)]"
+                  : "text-text-muted hover:bg-canopy/50 hover:text-mist"
               }`}
             >
-              {tab.label}
+              <span
+                aria-hidden="true"
+                className={`hidden h-6 w-6 shrink-0 items-center justify-center rounded-full border font-display text-xs font-semibold sm:flex ${
+                  selected
+                    ? "border-glow/60 bg-night text-glow shadow-glow-sm"
+                    : "border-border text-text-dim group-hover:border-leaf/50"
+                }`}
+              >
+                {i + 1}
+              </span>
+              <span className="text-sm font-semibold">
+                {tab.label}
+                {tab.id === "plants" && mounted && count > 0 ? (
+                  <span className={`ml-1.5 text-xs tabular-nums ${selected ? "text-glow" : "text-text-dim"}`}>
+                    {count}
+                  </span>
+                ) : null}
+              </span>
+              <span aria-hidden="true" className={`text-[0.7rem] sm:hidden ${selected ? "text-fern" : "text-text-dim"}`}>
+                {tab.hint}
+              </span>
+              {/* Glow indicator */}
+              <span
+                aria-hidden="true"
+                className={`absolute inset-x-5 bottom-0 h-0.5 rounded-full bg-glow transition-opacity duration-200 ${
+                  selected ? "opacity-100 shadow-[0_0_12px_2px_color-mix(in_oklab,var(--color-glow)_70%,transparent)]" : "opacity-0"
+                }`}
+              />
             </button>
           );
         })}
@@ -186,7 +229,7 @@ function HubInner() {
       {/* Panels */}
       <div className="mt-8">
         {!mounted ? (
-          <p className="text-soil-soft" aria-busy="true">
+          <p className="text-text-muted" aria-busy="true">
             Loading your garden…
           </p>
         ) : (
@@ -198,7 +241,7 @@ function HubInner() {
               aria-labelledby={`tab-${tab.id}`}
               hidden={tab.id !== active}
               tabIndex={0}
-              className="focus:outline-none"
+              className="rounded-xl focus:outline-none"
             >
               {tab.id === active ? <TabContent tab={tab.id} /> : null}
             </div>
@@ -218,9 +261,11 @@ function TabContent({ tab }: { tab: TabId }) {
 /** Neutral shell shown during Suspense fallback (SSR-safe). */
 function HubShell() {
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6" aria-busy="true">
-      <h1 className="text-4xl font-display md:text-5xl">My Garden</h1>
-      <p className="mt-2 text-soil-soft">Loading your garden…</p>
+    <div className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:px-6 sm:pt-10" aria-busy="true">
+      <h1 className="mt-3 text-4xl md:text-5xl">
+        My <span className="text-glow-soft">Garden</span>
+      </h1>
+      <p className="mt-2 text-text-muted">Loading your garden…</p>
     </div>
   );
 }

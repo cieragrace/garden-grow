@@ -1,0 +1,108 @@
+/* Specimen cards (PlantCard) + staggered grid entrance.
+   Shared by the results grid and My Plants so both feel identical. */
+
+/* Soft radial "grow light" behind a plant icon. */
+.halo {
+  background:
+    radial-gradient(
+      circle at 50% 58%,
+      color-mix(in oklab, var(--color-glow) 34%, transparent) 0%,
+      color-mix(in oklab, var(--color-leaf) 14%, transparent) 40%,
+      transparent 68%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-night) 40%, transparent),
+      color-mix(in oklab, var(--color-loam) 85%, transparent)
+    );
+}
+
+/* Faint lime soil-grid inside the icon well, fading out at the edges. */
+.halo::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--color-glow) 14%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--color-glow) 14%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-position: center;
+  -webkit-mask-image: radial-gradient(60% 70% at 50% 100%, #000 10%, transparent 80%);
+  mask-image: radial-gradient(60% 70% at 50% 100%, #000 10%, transparent 80%);
+  pointer-events: none;
+}
+
+.icon {
+  filter: drop-shadow(0 0 14px color-mix(in oklab, var(--color-glow) 45%, transparent))
+    drop-shadow(0 6px 10px rgb(0 0 0 / 0.55));
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Card lift on hover (transform only, so it never fights the entrance). */
+.card {
+  transition:
+    transform 0.25s cubic-bezier(0.25, 0.8, 0.35, 1),
+    border-color 0.2s,
+    box-shadow 0.25s;
+}
+.card:hover,
+.card:focus-within {
+  transform: translateY(-4px);
+  border-color: color-mix(in oklab, var(--color-glow) 55%, transparent);
+  box-shadow:
+    var(--shadow-card),
+    0 0 0 1px color-mix(in oklab, var(--color-glow) 25%, transparent),
+    0 0 32px -8px color-mix(in oklab, var(--color-glow) 45%, transparent);
+}
+.card:hover .icon,
+.card:focus-within .icon {
+  transform: scale(1.08) translateY(-2px);
+}
+
+/* Staggered entrance: set --i (index) inline on each grid item. */
+.rise {
+  animation: gg-specimen-rise 0.55s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  animation-delay: calc(min(var(--i, 0), 14) * 45ms);
+}
+@keyframes gg-specimen-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Saved dock slides up from the bottom edge. */
+.dock {
+  animation: gg-dock-in 0.4s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes gg-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .dock {
+    animation: none;
+  }
+  .card,
+  .icon {
+    transition: none;
+  }
+  .card:hover,
+  .card:focus-within,
+  .card:hover .icon,
+  .card:focus-within .icon {
+    transform: none;
+  }
+}

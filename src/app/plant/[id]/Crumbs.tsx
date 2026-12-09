@@ -26,27 +26,33 @@ export default function Crumbs({ plantName }: { plantName: string }) {
   const mounted = useMounted();
 
   return (
-    <nav aria-label="Breadcrumb" className="mb-6 text-sm">
-      <Link href="/" className="text-leaf no-underline hover:underline">
+    <nav aria-label="Breadcrumb" className="mb-4 flex flex-wrap items-center gap-y-1 text-sm">
+      <Link href="/" className="text-text-muted no-underline hover:text-glow-soft">
         Home
       </Link>
       {mounted && lastZone !== null ? (
         <>
-          <span className="mx-2 text-soil-soft" aria-hidden="true">
+          <span className="mx-2 text-text-dim" aria-hidden="true">
             /
           </span>
           <Link
             href={`/results/${lastZone.zip}`}
-            className="text-leaf no-underline hover:underline"
+            className="inline-flex items-center gap-1.5 text-text-muted no-underline hover:text-glow-soft"
           >
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-glow shadow-glow-sm"
+            />
             Zone {lastZone.zone} plants
           </Link>
         </>
       ) : null}
-      <span className="mx-2 text-soil-soft" aria-hidden="true">
+      <span className="mx-2 text-text-dim" aria-hidden="true">
         /
       </span>
-      <span className="text-soil-soft">{plantName}</span>
+      <span className="text-mist" aria-current="page">
+        {plantName}
+      </span>
     </nav>
   );
 }

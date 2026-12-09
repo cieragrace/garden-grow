@@ -6,6 +6,9 @@ import { SITE_NAME, SITE_URL } from "@/lib/site";
 import HowToPlant from "@/components/HowToPlant";
 import SaveButton from "@/components/SaveButton";
 import VeggieIcon from "@/components/VeggieIcon";
+import { MetaIcon } from "@/components/PlantCard";
+import specimen from "@/components/specimen.module.css";
+import AddToBedButton from "./AddToBedButton";
 import Crumbs from "./Crumbs";
 import ZoneAware from "./ZoneAware";
 
@@ -57,71 +60,92 @@ export default async function PlantPage({ params }: PageProps) {
     mainEntityOfPage: `${SITE_URL}/plant/${plant.id}`,
   };
 
-  const facts: { emoji: string; label: string; value: string }[] = [
-    { emoji: "☀️", label: "Sun", value: plant.sun },
-    { emoji: "💧", label: "Water", value: plant.water },
-    { emoji: "↔️", label: "Row spacing", value: plant.rowSpacing },
-    { emoji: "🌱", label: "Seed spacing", value: plant.seedSpacing },
-    { emoji: "⏳", label: "Harvest in", value: plant.growingDuration },
+  const zoneRange =
+    plant.zones.length === 0
+      ? "—"
+      : `${Math.min(...plant.zones)}–${Math.max(...plant.zones)}`;
+
+  const facts: { kind: "sun" | "water" | "spacing" | "time"; label: string; value: string }[] = [
+    { kind: "sun", label: "Sun", value: plant.sun },
+    { kind: "water", label: "Water", value: plant.water },
+    { kind: "spacing", label: "Row spacing", value: plant.rowSpacing },
+    { kind: "spacing", label: "Seed spacing", value: plant.seedSpacing },
+    { kind: "time", label: "Harvest in", value: plant.growingDuration || "Perennial" },
   ];
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
+    <div className="mx-auto max-w-4xl px-4 pb-16 pt-8 sm:px-6 sm:pt-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <Crumbs plantName={plant.name} />
 
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-4">
-          <span aria-hidden="true">
-            <VeggieIcon emoji={plant.emoji} name={plant.name} size={80} />
-          </span>
-          <div>
-            <span className="rounded-full bg-sage-soft px-3 py-1 text-xs font-medium text-garden">
-              {plant.category}
+      {/* Hero: the specimen under a grow light. */}
+      <header className="gg-card relative overflow-hidden">
+        <div className="relative grid gap-6 p-6 sm:grid-cols-[auto_1fr] sm:items-center sm:gap-8 sm:p-8">
+          <div
+            className={`relative mx-auto flex h-44 w-44 items-center justify-center overflow-hidden rounded-full border border-glow/30 shadow-glow sm:h-52 sm:w-52 ${specimen.halo}`}
+            aria-hidden="true"
+          >
+            <span className={`relative ${specimen.icon}`}>
+              <VeggieIcon emoji={plant.emoji} name={plant.name} size={128} />
             </span>
-            <h1 className="mt-2 text-4xl font-display">{plant.name}</h1>
+          </div>
+
+          <div className="min-w-0 text-center sm:text-left">
+            <div className="flex flex-wrap justify-center gap-2 sm:justify-start">
+              <span className="gg-chip text-glow-soft">{plant.category}</span>
+              <span className="gg-chip">Zones {zoneRange}</span>
+              {plant.waterWise ? (
+                <span className="gg-chip border-lavender/40 text-lavender">
+                  <MetaIcon kind="water" className="h-3 w-3" />
+                  Water-wise
+                </span>
+              ) : null}
+            </div>
+            <h1 className="mt-3 text-5xl leading-none sm:text-6xl">
+              {plant.name}
+            </h1>
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-text-muted sm:text-lg">
+              {plant.description}
+            </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-3 sm:justify-start">
+              <SaveButton plantId={plant.id} plantName={plant.name} />
+              <AddToBedButton plantId={plant.id} />
+            </div>
           </div>
         </div>
-        <SaveButton plantId={plant.id} plantName={plant.name} />
-      </header>
 
-      <p className="mt-5 text-base leading-relaxed text-soil">
-        {plant.description}
-      </p>
-
-      {/* Care facts */}
-      <section className="mt-8" aria-labelledby="care-heading">
-        <h2 id="care-heading" className="text-2xl font-display">
-          Care at a glance
-        </h2>
-        <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {facts.map((fact) => (
-            <div
-              key={fact.label}
-              className="flex items-center gap-3 rounded-xl border border-line bg-cream-deep p-4"
-            >
-              <span className="text-2xl" aria-hidden="true">
-                {fact.emoji}
-              </span>
-              <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-soil-soft">
+        {/* Care at a glance: a stat strip along the bottom of the hero. */}
+        <section aria-labelledby="care-heading" className="border-t border-border/70 bg-surface-sunken/60">
+          <h2 id="care-heading" className="sr-only">
+            Care at a glance
+          </h2>
+          <dl className="grid grid-cols-2 sm:grid-cols-5">
+            {facts.map((fact, i) => (
+              <div
+                key={fact.label}
+                className={`flex flex-col gap-1 p-4 sm:px-5 ${i > 0 ? "sm:border-l sm:border-border/60" : ""} ${i === facts.length - 1 ? "col-span-2 sm:col-span-1" : ""}`}
+              >
+                <dt className="flex items-center gap-1.5 text-[0.7rem] font-semibold uppercase tracking-wider text-text-dim">
+                  <span className="text-leaf">
+                    <MetaIcon kind={fact.kind} />
+                  </span>
                   {fact.label}
                 </dt>
-                <dd className="text-soil">{fact.value}</dd>
+                <dd className="text-sm text-mist">{fact.value}</dd>
               </div>
-            </div>
-          ))}
-        </dl>
-      </section>
+            ))}
+          </dl>
+        </section>
+      </header>
 
       {/* Calendar + companions personalize to ?zone=N client-side; the
           how-to-plant section stays server-rendered between them. */}
       <Suspense
         fallback={
-          <div className="mt-8 h-48 animate-pulse rounded-xl border border-line bg-cream-deep" />
+          <div className="gg-card mt-10 h-64 animate-pulse" />
         }
       >
         <ZoneAware plant={plant}>

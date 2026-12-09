@@ -3,7 +3,8 @@
 /**
  * MyPlantsPanel — the saved-plants collection, extracted so it can live inside
  * the unified Garden hub's "My Plants" tab. Renders WITHOUT a page-level
- * wrapper/heading; the hub supplies its own chrome.
+ * wrapper/heading; the hub supplies its own chrome. Cards match the results
+ * grid, and the panel points onward to the Bed Layout.
  */
 
 import Link from "next/link";
@@ -13,6 +14,9 @@ import { clearGarden } from "@/lib/garden";
 import { useLastZone } from "@/lib/useLastZone";
 import PlantCard from "@/components/PlantCard";
 import SaveButton from "@/components/SaveButton";
+import VeggieIcon from "@/components/VeggieIcon";
+import GrowingSprout from "@/components/GrowingSprout";
+import styles from "@/components/specimen.module.css";
 
 export default function MyPlantsPanel() {
   const { saved } = useGarden();
@@ -25,48 +29,75 @@ export default function MyPlantsPanel() {
     .filter((p): p is NonNullable<typeof p> => p != null);
 
   if (plants.length === 0) {
+    const browseHref = lastZone ? `/results/${lastZone.zip}` : "/";
     return (
-      <div className="rounded-xl border border-line bg-cream-deep p-10 text-center">
-        <div className="text-5xl" aria-hidden="true">
-          🪴
+      <div className="gg-card relative overflow-hidden px-6 py-12 text-center sm:py-16">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-10 h-64 w-64 -translate-x-1/2 rounded-full bg-glow/10 blur-3xl"
+        />
+        <div className="relative flex justify-center" aria-hidden="true">
+          <GrowingSprout className="[&_svg]:w-[180px] sm:[&_svg]:w-[220px]" />
         </div>
-        <h2 className="mt-4 text-2xl font-display">Nothing planted yet</h2>
-        <p className="mt-2 text-soil-soft">
-          Find your zone and save a few crops to start your plan.
+        <h2 className="relative mt-4 text-3xl">Your greenhouse is empty</h2>
+        <p className="relative mx-auto mt-3 max-w-md text-text-muted">
+          {lastZone
+            ? `Browse what thrives in Zone ${lastZone.zone} and tap Save on anything you'd like to grow. It'll be waiting here, ready to lay out in a bed.`
+            : "Enter your ZIP to see what thrives where you live, then tap Save on anything you'd like to grow."}
         </p>
-        <Link
-          href="/"
-          className="mt-6 inline-block rounded-lg bg-carrot px-5 py-2.5 font-medium text-soil no-underline transition-colors hover:bg-carrot-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
-        >
-          Find what I can grow
-        </Link>
+        <div className="relative mt-7 flex flex-wrap justify-center gap-3">
+          <Link href={browseHref} className="gg-btn">
+            {lastZone ? `Browse Zone ${lastZone.zone} plants` : "Find what I can grow"}
+            <span aria-hidden="true">→</span>
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-soil-soft" aria-live="polite">
-          {plants.length} plant{plants.length === 1 ? "" : "s"} saved.
-        </p>
-        <button
-          type="button"
-          onClick={() => {
-            if (
-              window.confirm("Remove all plants from your garden?")
-            ) {
-              clearGarden();
-            }
-          }}
-          className="rounded-lg border border-line bg-cream px-3 py-1.5 text-sm font-medium text-soil-soft transition-colors hover:border-carrot hover:text-carrot-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft"
-        >
-          Clear garden
-        </button>
+      {/* Next step: carry the collection into a bed. */}
+      <div className="gg-card relative flex flex-col gap-4 overflow-hidden p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-glow/10 blur-3xl"
+        />
+        <div className="relative flex min-w-0 items-center gap-4">
+          <div className="hidden shrink-0 -space-x-3 sm:flex" aria-hidden="true">
+            {plants.slice(0, 4).map((p) => (
+              <span
+                key={p.id}
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-night shadow-card"
+              >
+                <VeggieIcon emoji={p.emoji} name={p.name} size={28} />
+              </span>
+            ))}
+          </div>
+          <div className="min-w-0">
+            <p className="font-display text-xl text-mist" aria-live="polite">
+              {plants.length} plant{plants.length === 1 ? "" : "s"} ready to plant
+            </p>
+            <p className="text-sm text-text-muted">
+              Next, see who makes good neighbors and lay out your bed.
+            </p>
+          </div>
+        </div>
+        <div className="relative flex flex-wrap gap-2">
+          <Link href="/garden?tab=bed" className="gg-btn">
+            Design a bed with these
+            <span aria-hidden="true">→</span>
+          </Link>
+        </div>
       </div>
-      <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {plants.map((plant) => (
-          <li key={plant.id}>
+
+      <ul className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
+        {plants.map((plant, i) => (
+          <li
+            key={plant.id}
+            className={styles.rise}
+            style={{ "--i": i } as React.CSSProperties}
+          >
             <PlantCard
               plant={plant}
               zone={lastZone?.zone}
@@ -81,6 +112,26 @@ export default function MyPlantsPanel() {
           </li>
         ))}
       </ul>
+
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-5 text-sm">
+        <Link
+          href={lastZone ? `/results/${lastZone.zip}` : "/"}
+          className="font-medium text-leaf no-underline hover:text-glow-soft"
+        >
+          ＋ Add more plants
+        </Link>
+        <button
+          type="button"
+          onClick={() => {
+            if (window.confirm("Remove all plants from your garden?")) {
+              clearGarden();
+            }
+          }}
+          className="rounded-lg border border-border bg-surface-sunken px-3 py-1.5 font-medium text-text-muted transition-colors hover:border-coleus/70 hover:text-coleus-soft"
+        >
+          Clear garden
+        </button>
+      </div>
     </div>
   );
 }

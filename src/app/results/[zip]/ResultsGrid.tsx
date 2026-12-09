@@ -9,7 +9,9 @@
 
 import { useMemo, useState } from "react";
 import type { Plant, PlantCategory } from "@/data/plants";
-import PlantCard from "@/components/PlantCard";
+import PlantCard, { MetaIcon } from "@/components/PlantCard";
+import SaveButton from "@/components/SaveButton";
+import styles from "@/components/specimen.module.css";
 
 type Filter = "all" | PlantCategory | "water-wise";
 
@@ -32,10 +34,14 @@ export default function ResultsGrid({
   const [filter, setFilter] = useState<Filter>("all");
 
   const categories = useMemo(() => {
-    const present = new Set(plants.map((p) => p.category));
-    return CATEGORY_ORDER.filter((c) => present.has(c));
+    const counts = new Map<PlantCategory, number>();
+    for (const p of plants) counts.set(p.category, (counts.get(p.category) ?? 0) + 1);
+    return CATEGORY_ORDER.filter((c) => counts.has(c)).map((c) => ({
+      id: c,
+      count: counts.get(c) ?? 0,
+    }));
   }, [plants]);
-  const hasWaterWise = plants.some((p) => p.waterWise);
+  const waterWiseCount = plants.filter((p) => p.waterWise).length;
 
   const visible =
     filter === "all"
@@ -44,36 +50,45 @@ export default function ResultsGrid({
         ? plants.filter((p) => p.waterWise)
         : plants.filter((p) => p.category === filter);
 
-  const chips: { id: Filter; label: string }[] = [
-    { id: "all", label: `All (${plants.length})` },
-    ...categories.map((c) => ({ id: c as Filter, label: c })),
-    ...(hasWaterWise
-      ? [{ id: "water-wise" as Filter, label: "💧 Water-wise" }]
+  const chips: { id: Filter; label: string; count: number }[] = [
+    { id: "all", label: "All", count: plants.length },
+    ...categories.map((c) => ({ id: c.id as Filter, label: c.id, count: c.count })),
+    ...(waterWiseCount > 0
+      ? [{ id: "water-wise" as Filter, label: "Water-wise", count: waterWiseCount }]
       : []),
   ];
 
   return (
     <div>
       <div
-        className="mt-4 flex flex-wrap gap-2"
+        className="mt-5 flex flex-wrap gap-2"
         role="group"
         aria-label="Filter plants"
       >
         {chips.map((chip) => {
           const active = chip.id === filter;
+          const isWater = chip.id === "water-wise";
           return (
             <button
               key={chip.id}
               type="button"
               aria-pressed={active}
               onClick={() => setFilter(chip.id)}
-              className={`rounded-full px-3 py-1 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-soft ${
+              className={`gg-chip cursor-pointer transition-[color,border-color,background-color,box-shadow] duration-150 ${
                 active
-                  ? "bg-garden text-cream"
-                  : "border border-sage text-garden hover:bg-sage-soft"
+                  ? "gg-glow-edge bg-canopy text-glow-soft"
+                  : isWater
+                    ? "text-lavender hover:border-lavender/50 hover:bg-canopy/60"
+                    : "hover:border-leaf/50 hover:bg-canopy/60 hover:text-mist"
               }`}
             >
+              {isWater ? <MetaIcon kind="water" className="h-3.5 w-3.5" /> : null}
               {chip.label}
+              <span
+                className={`text-xs tabular-nums ${active ? "text-glow" : "text-text-dim"}`}
+              >
+                {chip.count}
+              </span>
             </button>
           );
         })}
@@ -83,10 +98,25 @@ export default function ResultsGrid({
         {visible.length} plant{visible.length === 1 ? "" : "s"} shown.
       </p>
 
-      <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {visible.map((plant) => (
-          <li key={plant.id}>
-            <PlantCard plant={plant} zone={zone} />
+      {/* Keyed by filter so a new filter re-staggers the whole grid in. */}
+      <ul key={filter} className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
+        {visible.map((plant, i) => (
+          <li
+            key={plant.id}
+            className={styles.rise}
+            style={{ "--i": i } as React.CSSProperties}
+          >
+            <PlantCard
+              plant={plant}
+              zone={zone}
+              action={
+                <SaveButton
+                  plantId={plant.id}
+                  plantName={plant.name}
+                  variant="compact"
+                />
+              }
+            />
           </li>
         ))}
       </ul>

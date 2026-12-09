@@ -13,7 +13,7 @@ export default function ResultsNotFound() {
       <h1 className="mt-4 text-3xl font-display">
         That ZIP doesn&apos;t look right
       </h1>
-      <p className="mt-3 text-soil-soft">
+      <p className="mt-3 text-text-muted">
         We need a valid 5-digit US ZIP code to find your zone. Try again below.
       </p>
       <div className="mt-8 flex justify-center">

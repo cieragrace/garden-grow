@@ -5,40 +5,44 @@ interface HowToPlantProps {
 }
 
 /**
- * "How to plant" panel — planting depth, seed spacing, row spacing, and mature
- * size, laid out in the same card language as "Care at a glance".
+ * "How to plant" — depth, seed spacing, row spacing, and mature size as four
+ * numbered steps, each on its own glowing-node card.
  */
 export default function HowToPlant({ plant }: HowToPlantProps) {
-  const steps: { emoji: string; label: string; value: string }[] = [
-    { emoji: "📏", label: "Planting depth", value: plant.plantingDepth },
-    { emoji: "🌱", label: "Seed spacing", value: plant.seedSpacing },
-    { emoji: "↔️", label: "Row spacing", value: plant.rowSpacing },
-    { emoji: "📐", label: "Mature size", value: plant.matureSize },
+  const steps: { label: string; value: string }[] = [
+    { label: "Sow at the right depth", value: plant.plantingDepth },
+    { label: "Space the seeds", value: plant.seedSpacing },
+    { label: "Space the rows", value: plant.rowSpacing },
+    { label: "Leave room to grow", value: plant.matureSize },
   ];
 
   return (
-    <section className="mt-8" aria-labelledby="how-to-plant-heading">
-      <h2 id="how-to-plant-heading" className="text-2xl font-display">
+    <section className="mt-12" aria-labelledby="how-to-plant-heading">
+      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-leaf">
+        In the ground
+      </p>
+      <h2 id="how-to-plant-heading" className="mt-1 text-2xl sm:text-3xl">
         How to plant
       </h2>
-      <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {steps.map((step) => (
-          <div
-            key={step.label}
-            className="flex items-start gap-3 rounded-xl border border-line bg-cream-deep p-4"
-          >
-            <span className="text-2xl" aria-hidden="true">
-              {step.emoji}
+
+      <ol className="relative mt-6 grid gap-4 sm:grid-cols-2">
+        {steps.map((step, i) => (
+          <li key={step.label} className="gg-card relative flex gap-4 p-5">
+            <span
+              aria-hidden="true"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-glow/50 bg-night font-display text-base font-semibold text-glow shadow-glow-sm"
+            >
+              {i + 1}
             </span>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-soil-soft">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
                 {step.label}
-              </dt>
-              <dd className="text-soil">{step.value}</dd>
+              </p>
+              <p className="mt-1 text-mist">{step.value}</p>
             </div>
-          </div>
+          </li>
         ))}
-      </dl>
+      </ol>
     </section>
   );
 }
